@@ -831,6 +831,44 @@
         </div>
         <p class="help-text">Scrolls pages that use lazy-loading or infinite scroll so deferred sections and elements are captured instead of missed. Bounded by step and time limits.</p>
 
+        <h3 style="margin-top: 32px;">Automatic Login</h3>
+        <p style="color: #64748b; margin-bottom: 16px;">Log in through the app's username/password form before crawling. Not for SSO, MFA or CAPTCHA logins: for those, sign in yourself and tick "Use current login session" in the popup.</p>
+
+        <div class="checkbox-group">
+          <input type="checkbox" id="crawlerLoginEnabled" data-testid="crawler-login-enabled">
+          <label for="crawlerLoginEnabled">Log in automatically before each crawl</label>
+        </div>
+        <div class="form-group">
+          <label for="crawlerLoginUrl">Login page URL:</label>
+          <input type="url" id="crawlerLoginUrl" placeholder="https://app.example.com/login" data-testid="crawler-login-url" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="crawlerLoginUsernameSelector">Username field selector:</label>
+          <input type="text" id="crawlerLoginUsernameSelector" placeholder="#email" data-testid="crawler-login-username-selector" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="crawlerLoginPasswordSelector">Password field selector:</label>
+          <input type="text" id="crawlerLoginPasswordSelector" placeholder="#password" data-testid="crawler-login-password-selector" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="crawlerLoginSubmitSelector">Submit button selector (empty = press Enter):</label>
+          <input type="text" id="crawlerLoginSubmitSelector" placeholder="button[type=submit]" data-testid="crawler-login-submit-selector" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="crawlerLoginSuccessPattern">URL after a successful login (optional, text or /regex/):</label>
+          <input type="text" id="crawlerLoginSuccessPattern" placeholder="/dashboard" data-testid="crawler-login-success-pattern" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="crawlerLoginUsername">Username:</label>
+          <input type="text" id="crawlerLoginUsername" data-testid="crawler-login-username" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="crawlerLoginPassword">Password:</label>
+          <input type="password" id="crawlerLoginPassword" data-testid="crawler-login-password" autocomplete="new-password">
+        </div>
+        <p class="help-text">Use a dedicated test account. The username and password are encrypted before they are stored.</p>
+        <span id="crawlerLoginStatus" style="font-size: 12px; margin-top: 5px; display: block;" role="status"></span>
+
         <h3 style="margin-top: 32px;">Test Generation Integration</h3>
         <p style="color: #64748b; margin-bottom: 16px;">Control whether crawled knowledge graphs are used during test case generation.</p>
 
@@ -840,8 +878,14 @@
         </div>
         <p class="help-text">When enabled, test cases will reference actual forms, buttons, and APIs found during crawling. Provides 30-50% more realistic and actionable tests. Disable if you want tests to be generated purely from ticket description.</p>
 
+        <div class="form-group" style="margin-top: 16px;">
+          <label for="kgStalenessDays">Warn when a crawl is older than (days):</label>
+          <input type="number" id="kgStalenessDays" min="1" max="365" value="14" data-testid="kg-staleness-days">
+        </div>
+        <p class="help-text">Tests generated against an older crawl are flagged as possibly out of date. Re-crawl the app to clear the warning.</p>
+
         <div class="info-box" style="margin-top: 12px;">
-          <strong>ℹ️ How It Works:</strong> Extension automatically matches your Jira ticket to crawled apps by domain name. If a match is found, the LLM receives detailed information about your app's structure to generate more accurate test cases.
+          <strong>ℹ️ How It Works:</strong> The crawl that best matches the ticket is used as the primary source (a host, domain or product name mentioned in the ticket wins; otherwise the largest crawl). Up to two more crawls are added only if they share the primary's domain, are named in the ticket, or are merged graphs, and only when they contain pages relevant to the ticket.
         </div>
       </div>
     </div>
@@ -2184,5 +2228,6 @@
   <script src="model-registry.js"></script>
   <script src="options.js"></script>
   <script src="options-code-repos.js"></script>
+  <script src="options-crawler-login.js"></script>
 </body>
 </html>

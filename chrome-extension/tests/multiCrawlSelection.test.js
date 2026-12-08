@@ -66,18 +66,18 @@ describe('all relevant crawls are offered to generation', () => {
     expect(ranked).toHaveLength(2);
   });
 
-  test('the content script loads more than one crawl', () => {
+  test('the content script loads the primary plus supporting crawls', () => {
     const src = require('fs').readFileSync(
       require('path').join(__dirname, '..', 'content.js'), 'utf8');
-    expect(src).toContain('rankMatchingApps');
-    expect(src).toMatch(/for \(const app of toLoad\)/);
+    expect(src).toContain('selectCrawlsToLoad(response.apps, ticketData)');
+    expect(src).toMatch(/for \(const app of \[matchedApp, \.\.\.selection\.supporting\]\)/);
     expect(src).toContain('mergeGraphsInMemory');
   });
 
-  test('combining is bounded and skips crawls with no relevant pages', () => {
+  test('a supporting crawl with no relevant pages is skipped', () => {
     const src = require('fs').readFileSync(
       require('path').join(__dirname, '..', 'content.js'), 'utf8');
-    expect(src).toMatch(/ranked\.slice\(0, 3\)/);      // bounded
+    expect(src).toMatch(/isPrimary \|\| !kg\.noRelevantPages/);
     expect(src).toMatch(/no ticket-relevant pages, skipped/);
   });
 

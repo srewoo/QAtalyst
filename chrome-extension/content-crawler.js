@@ -13,10 +13,46 @@
   // ============ WEB CRAWLER HANDLERS ============
 
   /**
-   * Extract DOM features from current page
+   * Extract DOM features from current page.
+   *
+   * Prefers DOMExtractor (labels, validation, select options, selectors — the
+   * crawler injects it before this file). Its output used to be computed only
+   * for error patterns / page hints and thrown away, so stored features had no
+   * selectors and the grounding index's selector set was always empty. The
+   * basic extractor below is the fallback when DOMExtractor is missing, throws,
+   * or finds nothing.
    */
   function handleExtractDOM(sendResponse) {
     try {
+      const rich = extractRichFeatures();
+      sendResponse({ features: rich && rich.length ? rich : extractBasicFeatures() });
+    } catch (error) {
+      console.error('Error extracting DOM:', error);
+      sendResponse({ features: [], error: error.message });
+    }
+  }
+
+  /** DOMExtractor features, or null when it is unavailable or fails. */
+  function extractRichFeatures() {
+    if (typeof DOMExtractor === 'undefined') return null;
+    try {
+      return new DOMExtractor().extract().map(normaliseRichFeature);
+    } catch (error) {
+      console.warn('DOMExtractor failed, using basic extraction:', error && error.message);
+      return null;
+    }
+  }
+
+  /** Keep the `id` key the basic extractor emitted so existing readers still find one. */
+  function normaliseRichFeature(feature) {
+    if (!feature || typeof feature !== 'object' || feature.id) return feature;
+    const selectorId = typeof feature.selector === 'string' && feature.selector.startsWith('#')
+      ? feature.selector.slice(1) : '';
+    const id = selectorId || feature.name || '';
+    return id ? { ...feature, id } : feature;
+  }
+
+  function extractBasicFeatures() {
       const features = [];
 
       // Extract forms
@@ -87,11 +123,7 @@
         });
       });
 
-      sendResponse({ features });
-    } catch (error) {
-      console.error('Error extracting DOM:', error);
-      sendResponse({ features: [], error: error.message });
-    }
+      return features;
   }
 
   /**
@@ -501,6 +533,8 @@
 
   const api = {
     handleExtractDOM,
+    extractRichFeatures,
+    extractBasicFeatures,
     handleGetErrorPatterns,
     handleGetPageHints,
     handleDiscoverLinks,

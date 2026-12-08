@@ -56,20 +56,33 @@ describe('change detection', () => {
     expect(d.reason).toMatch(/ETag changed/);
   });
 
-  test('a content-hash change is detected when the server sends no validators', async () => {
-    const noValidators = { ...PAGE, _validators: undefined };
+  test('a body-hash change is detected when the server sends no validators', async () => {
+    const noValidators = { ...PAGE, _validators: undefined, _bodyHash: WebAppCrawler.hashContent('old body') };
     global.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'brand new content' });
     const d = await crawlerWith([noValidators]).shouldRecrawl(noValidators.url);
     expect(d.recrawl).toBe(true);
     expect(d.reason).toMatch(/content hash changed/);
   });
 
-  test('a matching content hash means unchanged', async () => {
+  test('a matching raw-body hash means unchanged', async () => {
     const body = 'stable content';
-    const hashed = { ...PAGE, _validators: undefined, _contentHash: WebAppCrawler.hashContent(body) };
+    const hashed = { ...PAGE, _validators: undefined, _bodyHash: WebAppCrawler.hashContent(body) };
     global.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => body });
     const d = await crawlerWith([hashed]).shouldRecrawl(hashed.url);
     expect(d.recrawl).toBe(false);
+  });
+
+  test('the rendered-content hash is never compared with a raw body', async () => {
+    // _contentHash hashes title + extracted text + features; a raw HTML body can
+    // never produce it. Comparing them made every such page look changed.
+    const body = 'stable content';
+    const renderedOnly = { ...PAGE, _validators: undefined, _contentHash: WebAppCrawler.hashContent(body) };
+    let probed = false;
+    global.fetch = async () => { probed = true; return { ok: true, status: 200, headers: { get: () => null }, text: async () => body }; };
+    const d = await crawlerWith([renderedOnly]).shouldRecrawl(renderedOnly.url);
+    expect(probed).toBe(false);
+    expect(d.recrawl).toBe(true);
+    expect(d.reason).toMatch(/no freshness fingerprint/);
   });
 
   test('a page never crawled before is always crawled', async () => {

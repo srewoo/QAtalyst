@@ -218,7 +218,11 @@ class GroundedVerifier {
         if (!feat || typeof feat !== 'object') continue;
         if (feat.selector) addSelector(feat.selector);
         if (feat.type === 'form') {
-          (feat.inputs || feat.fields || []).forEach(inp => addField(inp?.name || inp?.id || inp?.label || inp));
+          (feat.inputs || feat.fields || []).forEach(inp => {
+            addField(inp?.name || inp?.id || inp?.label || inp);
+            // Tests name fields by their visible label ("Email"), not the DOM name.
+            if (inp && typeof inp === 'object' && inp.label) addField(inp.label);
+          });
         } else if (feat.type === 'button' || feat.type === 'link') {
           addButton(feat.text || feat.label);
         }

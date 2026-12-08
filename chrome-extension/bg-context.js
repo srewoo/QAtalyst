@@ -116,7 +116,7 @@ async function getFilteredCrawlData(keywords, maxSizeKB = 10) {
         if (pageUrl.toLowerCase().includes(k)) score += 10;
         if ((page.title || '').toLowerCase().includes(k)) score += 5;
         if (description.toLowerCase().includes(k)) score += 3;
-        (page.forms || []).forEach(f => (f.fields || []).forEach(fi => {
+        pageForms(page).forEach(f => formFields(f).forEach(fi => {
           if ((fi.name || '').toLowerCase().includes(k)) score += 2;
         }));
       });
@@ -195,6 +195,24 @@ async function getFilteredCrawlData(keywords, maxSizeKB = 10) {
   }
 }
 
+/** Forms on a page: legacy page.forms, else form-typed entries in page.features. */
+function pageForms(page) {
+  if (Array.isArray(page.forms) && page.forms.length) return page.forms;
+  return Array.isArray(page.features) ? page.features.filter(f => f && f.type === 'form') : [];
+}
+
+/** A form's fields: `fields` (DOMExtractor) or `inputs` (basic extractor / older crawls). */
+function formFields(form) {
+  return (form && (form.fields || form.inputs)) || [];
+}
+
+/** "METHOD /path" for an API entry that may be a string or a captured-request object. */
+function apiLabel(api) {
+  if (!api || typeof api !== 'object') return String(api);
+  const target = api.endpoint || api.url || '';
+  return api.method ? `${api.method} ${target}` : target;
+}
+
 /**
  * Build a formatted section for a single page
  * @param {Object} page - Page data
@@ -211,97 +229,44 @@ function buildPageSection(page, score) {
   }
 
   // Forms
-  if (page.forms && page.forms.length > 0) {
-    section += `- **Forms:** ${page.forms.length} form(s)\n`;
-    page.forms.slice(0, 2).forEach((form, idx) => {
+  const forms = pageForms(page);
+  if (forms.length > 0) {
+    section += `- **Forms:** ${forms.length} form(s)\n`;
+    forms.slice(0, 2).forEach((form, idx) => {
       section += `  - Form ${idx + 1}: `;
-      if (form.fields && form.fields.length > 0) {
-        const fieldNames = form.fields.slice(0, 5).map(f => f.name || f.type).filter(Boolean);
-        section += `${form.fields.length} fields (${fieldNames.join(', ')})`;
-        if (form.fields.length > 5) section += ` +${form.fields.length - 5} more`;
+      const fields = formFields(form);
+      if (fields.length > 0) {
+        const fieldNames = fields.slice(0, 5).map(f => f.label || f.name || f.type).filter(Boolean);
+        section += `${fields.length} fields (${fieldNames.join(', ')})`;
+        if (fields.length > 5) section += ` +${fields.length - 5} more`;
       }
       section += `\n`;
     });
   }
 
-  // Interactions
-  if (page.interactions && page.interactions.length > 0) {
-    section += `- **Interactive Elements:** ${page.interactions.length} (`;
+  // Interactive elements: the raw crawl stores them as typed page.features;
+  // page.interactions is the legacy shape.
+  const interactions = (Array.isArray(page.interactions) && page.interactions.length)
+    ? page.interactions
+    : (Array.isArray(page.features) ? page.features.filter(f => f && f.type && f.type !== 'form') : []);
+  if (interactions.length > 0) {
+    section += `- **Interactive Elements:** ${interactions.length} (`;
     const interactionTypes = {};
-    page.interactions.forEach(i => {
+    interactions.forEach(i => {
       interactionTypes[i.type] = (interactionTypes[i.type] || 0) + 1;
     });
     section += Object.entries(interactionTypes).map(([type, count]) => `${count} ${type}`).join(', ');
     section += `)\n`;
   }
 
-  // APIs/Endpoints if available
+  // APIs — crawl entries are request objects, not strings.
   if (page.apis && page.apis.length > 0) {
-    section += `- **API Endpoints:** ${page.apis.slice(0, 3).join(', ')}${page.apis.length > 3 ? ` +${page.apis.length - 3} more` : ''}\n`;
+    const apiLabels = page.apis.slice(0, 3).map(apiLabel);
+    section += `- **API Endpoints:** ${apiLabels.join(', ')}${page.apis.length > 3 ? ` +${page.apis.length - 3} more` : ''}\n`;
   }
 
   section += `\n`;
   return section;
-}
-
-// Get crawl data from existing storage (populated by Settings page crawler)
-async function getCrawlDataFromStorage() {
-  try {
-    // Ensure storage manager is ready
-    await storageReady;
-
-    if (!storageManager) {
-      console.log('ℹ️ Storage manager not initialized');
-      return null;
-    }
-
-    // Get all crawled pages from storage
-    const crawledPages = await storageManager.getAllPages();
-
-    if (!crawledPages || crawledPages.length === 0) {
-      console.log('ℹ️ No crawl data in storage. Run crawler from Settings page first.');
-      return null;
-    }
-
-    // Get knowledge graph for additional context
-    const knowledgeGraph = await storageManager.getKnowledgeGraph();
-
-    // Build context data from stored crawl
-    const contextData = {
-      pages: [],
-      pagesCount: crawledPages.length,
-      featuresCount: 0,
-      apisCount: 0
-    };
-
-    // Extract and format page data
-    for (const page of crawledPages) {
-      contextData.pages.push({
-        url: page.url,
-        title: page.title,
-        description: page.metadata?.description || '',
-        forms: page.forms || [],
-        interactions: page.interactions || [],
-        keywords: page.metadata?.keywords || []
-      });
-
-      // Count features and APIs
-      if (page.forms) contextData.featuresCount += page.forms.length;
-      if (page.interactions) contextData.featuresCount += page.interactions.length;
-    }
-
-    // Count APIs from knowledge graph
-    if (knowledgeGraph && knowledgeGraph.apis) {
-      contextData.apisCount = knowledgeGraph.apis.length || 0;
-    }
-
-    console.log(`📊 Retrieved crawl data: ${contextData.pagesCount} pages, ${contextData.featuresCount} features, ${contextData.apisCount} APIs`);
-    return contextData;
-
-  } catch (error) {
-    console.error('❌ Error retrieving crawl data from storage:', error);
-    return null;
-  }
 }
 
 // Shared helper: Fetch and merge external content (Confluence, Figma, Google Docs)

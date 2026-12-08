@@ -118,6 +118,9 @@ describe('options.js — load settings into the form', () => {
     expect(el('testCountValue').textContent).toBe('30');
     expect(el('enableStreaming').checked).toBe(true); // default ON (!== false)
     expect(el('enableMultiAgent').checked).toBe(false); // default OFF
+    // Unset means ON in the worker; the checkbox must say so.
+    expect(el('enableHistoricalMining').checked).toBe(true);
+    expect(el('kgStalenessDays').value).toBe('14');
     // No provider saved -> model list defaults to openai
     const optionValues = Array.from(el('llmModel').options).map((o) => o.value);
     expect(optionValues).toContain('gpt-5.2');
@@ -333,3 +336,4 @@ describe('options.js — Save-path validation (real InputValidator, exercised vi
     expect(saved.testrailProjectId).toBe('7');
   });
 });
+

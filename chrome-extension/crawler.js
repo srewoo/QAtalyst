@@ -126,14 +126,31 @@ class WebAppCrawler {
   }
 
   /**
+   * The stored graph for appUrl, in the loadEmbeddings response shape.
+   *
+   * The crawler runs inside the service worker, and an MV3 worker's
+   * runtime.sendMessage is not delivered back to its own onMessage listener —
+   * so asking the worker for the previous crawl always came back empty and
+   * incremental crawling never ran. Read storage directly when it is in scope;
+   * this also avoids the handler's 30-page transfer cap, which would have hidden
+   * most of a large previous crawl. sendMessage remains for other contexts.
+   */
+  async fetchPreviousGraph(appUrl) {
+    if (typeof storageManager !== 'undefined' && storageManager) {
+      if (typeof storageReady !== 'undefined' && storageReady) await storageReady;
+      const stored = await storageManager.loadEmbeddings(appUrl);
+      if (!stored || !stored.knowledgeGraph) return null;
+      return { success: true, result: { knowledgeGraph: stored.knowledgeGraph, crawledAt: stored.crawledAt } };
+    }
+    return chrome.runtime.sendMessage({ action: 'loadEmbeddings', data: { appUrl } });
+  }
+
+  /**
    * Load previously crawled pages for incremental crawling
    */
   async loadPreviousCrawl(appUrl) {
     try {
-      const response = await chrome.runtime.sendMessage({
-        action: 'loadEmbeddings',
-        data: { appUrl }
-      });
+      const response = await this.fetchPreviousGraph(appUrl);
 
       // F19: the handler returns the graph under `result`, not at the top level,
       // so this condition was never true — the whole incremental-crawl path was
@@ -779,7 +796,20 @@ class WebAppCrawler {
       const lastModified = head.headers.get('last-modified');
       if (etag || lastModified) pageData._validators = { etag, lastModified };
     } catch (_) {
-      // Not all origins answer HEAD; the content hash covers those.
+      // Not all origins answer HEAD; the body hash below covers those.
+    }
+
+    // Without validators, the next crawl's freshness probe can only compare raw
+    // response bodies — so record the raw body's hash. _contentHash (rendered
+    // title + text + features) can never equal a hash of raw HTML, which made
+    // every such page look changed.
+    if (!pageData._validators) {
+      try {
+        const res = await fetch(actualUrl, { credentials: 'include', cache: 'no-cache' });
+        if (res.ok) pageData._bodyHash = WebAppCrawler.hashContent(await res.text());
+      } catch (_) {
+        // No fingerprint: the next crawl re-crawls this page, the safe default.
+      }
     }
 
     // WEEK 1: Track page load time for adaptive scaling

@@ -561,7 +561,7 @@ if (typeof ContextManager === 'undefined') {
     if (kg.forms && kg.forms.length > 0) {
       parts.push('\n### Forms Found:');
       kg.forms.slice(0, 10).forEach(form => {
-        const fields = form.fields?.slice(0, 5).map(f => f.name || f.label).join(', ') || 'N/A';
+        const fields = (form.fields || form.inputs)?.slice(0, 5).map(f => f.name || f.label).join(', ') || 'N/A';
         parts.push(`- ${form.name || 'Unnamed Form'}: ${fields}`);
       });
       if (kg.forms.length > 10) {

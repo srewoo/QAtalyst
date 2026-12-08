@@ -347,8 +347,9 @@ class CrawlerTuningMethods {
     // Include form field structure (field names + types)
     const forms = features.filter(f => f.type === 'form');
     forms.forEach((form, i) => {
-      if (form.fields) {
-        const fieldSig = form.fields.map(f => `${f.type || 'text'}`).sort().join(',');
+      const formFields = form.fields || form.inputs;
+      if (formFields) {
+        const fieldSig = formFields.map(f => `${f.type || 'text'}`).sort().join(',');
         parts.push(`form${i}[${fieldSig}]`);
       }
     });

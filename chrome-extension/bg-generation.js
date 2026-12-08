@@ -612,7 +612,7 @@ function formatAppContextAsCrawledContext(rawAppContext) {
   if (forms.length > 0) {
     lines.push(`\n### Key Forms (${forms.length})`);
     forms.slice(0, 8).forEach(f => {
-      const fields = (f.fields || []).map(fi => fi.label || fi.name).filter(Boolean).join(', ');
+      const fields = (f.fields || f.inputs || []).map(fi => fi.label || fi.name).filter(Boolean).join(', ');
       lines.push(`- ${f.action || 'Form'}: ${fields || '(no fields)'}`);
     });
   }

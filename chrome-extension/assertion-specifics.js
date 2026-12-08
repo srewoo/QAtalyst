@@ -53,7 +53,7 @@ function crawlEvidence(kg) {
     }
     for (const f of (p && p.features) || []) {
       for (const s of [f.text, f.label, f.name, f.submitText, f.ariaLabel, f.placeholder]) if (s) labels.add(norm(s));
-      for (const fld of f.fields || []) {
+      for (const fld of f.fields || f.inputs || []) {
         for (const s of [fld.label, fld.name, fld.placeholder]) if (s) labels.add(norm(s));
       }
     }

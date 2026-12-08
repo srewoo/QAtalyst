@@ -13,6 +13,60 @@ function broadcastMessage(message) {
   });
 }
 
+const CRAWLER_LOGIN_KEYS = ['crawlerLoginEnabled', 'crawlerLoginUrl', 'crawlerLoginUsernameSelector',
+  'crawlerLoginPasswordSelector', 'crawlerLoginSubmitSelector', 'crawlerLoginSuccessPattern',
+  'crawlerLoginUsername', 'crawlerLoginPassword'];
+
+/**
+ * The CrawlerAuth config saved in Options → Crawler, decrypted here in the
+ * worker, or null when automatic login is off, incomplete or undecryptable
+ * (e.g. passphrase vault locked) — the crawl then proceeds without it.
+ */
+async function loadCrawlerAutoLogin() {
+  try {
+    const s = await chrome.storage.sync.get(CRAWLER_LOGIN_KEYS);
+    if (s.crawlerLoginEnabled !== true || !s.crawlerLoginUrl) return null;
+    const decrypt = (v) => (v && typeof securityManager !== 'undefined')
+      ? securityManager.decryptApiKeyFromStorage(v) : Promise.resolve(v || '');
+    const [username, password] = await Promise.all([decrypt(s.crawlerLoginUsername), decrypt(s.crawlerLoginPassword)]);
+    const cfg = {
+      enabled: true,
+      loginUrl: s.crawlerLoginUrl,
+      usernameSelector: s.crawlerLoginUsernameSelector,
+      passwordSelector: s.crawlerLoginPasswordSelector,
+      submitSelector: s.crawlerLoginSubmitSelector || undefined,
+      submitByEnter: !s.crawlerLoginSubmitSelector,
+      successUrlPattern: s.crawlerLoginSuccessPattern || undefined,
+      username,
+      password
+    };
+    const v = typeof validateAuthConfig === 'function' ? validateAuthConfig(cfg) : { valid: true, errors: [] };
+    if (!v.valid) {
+      console.warn(`⚠️ Automatic login skipped: ${v.errors.join('; ')}`);
+      return null;
+    }
+    return cfg;
+  } catch (e) {
+    console.warn('⚠️ Automatic login settings unavailable:', e.message);
+    return null;
+  }
+}
+
+/**
+ * Set this crawl's authentication settings. Both are written on every crawl,
+ * never only when on: CONFIG lives as long as the worker, so a session-reuse
+ * crawl used to leave auth-URL crawling on for every later crawl that had the
+ * checkbox unticked. A null autoLogin clears a previous crawl's.
+ */
+async function applyCrawlAuthSettings(data) {
+  CONFIG.set('crawler.authentication.useCurrentSession', !!(data && data.useCurrentSession));
+  if (data && data.useCurrentSession) console.log('🔐 Authenticated crawling enabled: using current browser session');
+
+  const autoLogin = await loadCrawlerAutoLogin();
+  CONFIG.set('crawler.authentication.autoLogin', autoLogin);
+  if (autoLogin) console.log(`🔐 Automatic login configured for ${new URL(autoLogin.loginUrl).host}`);
+}
+
 /**
  * Handle start crawl request
  */
@@ -70,11 +124,7 @@ async function handleStartCrawl(data) {
       scrollTriggerEnabled: CONFIG.get('crawler.scrollTrigger.enabled', true)
     });
 
-    // Apply authenticated crawling setting if passed from popup
-    if (data.useCurrentSession) {
-      CONFIG.set('crawler.authentication.useCurrentSession', true);
-      console.log('🔐 Authenticated crawling enabled: using current browser session');
-    }
+    await applyCrawlAuthSettings(data);
 
     // Get crawler settings from config.json
     const config = {
@@ -290,6 +340,32 @@ async function handlePauseCrawl() {
 }
 
 /**
+ * Relevance flags for a graph small enough to ship whole: how many of its pages
+ * match the ticket. Built in memory — a ≤30-page BM25 index is trivial.
+ * @param {Object} pagesByUrlMap - pages keyed by URL
+ * @param {Object} ticketData - { summary, description }
+ * @returns {Object} relevantPageCount / lowRelevance / noRelevantPages / filterMethod
+ */
+function relevanceVerdict(pagesByUrlMap, ticketData) {
+  const queryText = `${ticketData.summary || ''} ${ticketData.description || ''}`;
+  const pageCount = Object.keys(pagesByUrlMap || {}).length;
+  let relevant = 0;
+  try {
+    relevant = BM25Index.build(pagesByUrlMap).search(queryText, pageCount).filter(r => r.score > 0).length;
+  } catch (e) {
+    // Unscorable: report nothing rather than claim "no relevant pages".
+    console.warn('[LOAD GRAPH] ⚠️ Relevance check failed:', e.message);
+    return {};
+  }
+  return {
+    relevantPageCount: relevant,
+    lowRelevance: relevant < 3,
+    noRelevantPages: relevant === 0,
+    filterMethod: 'bm25-check'
+  };
+}
+
+/**
  * Handle load embeddings request
  * Uses smart keyword-based filtering to send only relevant pages
  */
@@ -411,6 +487,15 @@ async function handleLoadEmbeddings(data) {
       };
 
       wasFiltered = true;
+    } else if (fullPageCount > 0 && data.ticketData) {
+      // Small graphs ship whole, but still need a relevance verdict: without it
+      // an unrelated small crawl was never flagged noRelevantPages, so grounding
+      // was enforced against an app the ticket is not about, and the host could
+      // not tell a supporting crawl with nothing to offer from a useful one.
+      knowledgeGraphToSend = {
+        ...embeddingData.knowledgeGraph,
+        ...relevanceVerdict(embeddingData.knowledgeGraph.pages, data.ticketData)
+      };
     }
 
     // F19: compute knowledge-graph staleness so the UI can warn that tests are

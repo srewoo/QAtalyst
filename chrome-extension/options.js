@@ -247,6 +247,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     'detectParameterizedUrls',
     'maxSamplesPerPattern',
     'useCrawledDataForTests',
+    'kgStalenessDays',
     'captureResponseBodies',
     'scrollTriggerEnabled',
     'epicFetchWebLinks'
@@ -337,7 +338,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('testCountValue').textContent = testCount;
 
   // Historical Mining
-  document.getElementById('enableHistoricalMining').checked = settings.enableHistoricalMining || false;
+  // Unset means ON in the worker (bg-agentic-setup.js) — show it that way.
+  document.getElementById('enableHistoricalMining').checked = settings.enableHistoricalMining !== false;
   // F14: this setting existed in the worker but had no control and was never
   // loaded, so existing-suite deduplication could never actually run.
   document.getElementById('dedupeAgainstExistingSuite').checked = settings.dedupeAgainstExistingSuite || false;
@@ -470,6 +472,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('detectParameterizedUrls').checked = settings.detectParameterizedUrls !== false;
   document.getElementById('maxSamplesPerPattern').value = settings.maxSamplesPerPattern || 1;
   document.getElementById('useCrawledDataForTests').checked = settings.useCrawledDataForTests !== false;
+  document.getElementById('kgStalenessDays').value = settings.kgStalenessDays || 14;
 
   // Deep Capture (A-tier) — default ON
   document.getElementById('captureResponseBodies').checked = settings.captureResponseBodies !== false;
@@ -898,6 +901,7 @@ document.getElementById('saveBtn').addEventListener('click', async () => {
     detectParameterizedUrls: document.getElementById('detectParameterizedUrls').checked,
     maxSamplesPerPattern: parseInt(document.getElementById('maxSamplesPerPattern').value),
     useCrawledDataForTests: document.getElementById('useCrawledDataForTests').checked,
+    kgStalenessDays: Math.min(365, Math.max(1, parseInt(document.getElementById('kgStalenessDays').value, 10) || 14)),
     captureResponseBodies: document.getElementById('captureResponseBodies').checked,
     scrollTriggerEnabled: document.getElementById('scrollTriggerEnabled').checked,
     epicFetchWebLinks: document.getElementById('epicFetchWebLinks').checked

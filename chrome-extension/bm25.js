@@ -87,7 +87,7 @@ class BM25Index {
     // Form fields: action, field names, labels, placeholders (×2)
     const forms = page.forms || page.features?.filter(f => f.type === 'form') || [];
     for (const form of forms) {
-      const fieldText = (form.fields || [])
+      const fieldText = (form.fields || form.inputs || [])
         .map(f => `${f.name || ''} ${f.label || ''} ${f.placeholder || ''}`)
         .join(' ');
       const formText = `${form.action || ''} ${fieldText}`;

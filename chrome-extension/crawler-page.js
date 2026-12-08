@@ -229,7 +229,7 @@ class CrawlerPageMethods {
    */
   mergeDiscoveredFeatures(existing, incoming) {
     const sig = (f) => [f.type, f.name || '', f.action || '', f.selector || '',
-      (f.fields ? f.fields.length : ''), (f.text || '').slice(0, 40)].join('|');
+      ((f.fields || f.inputs) ? (f.fields || f.inputs).length : ''), (f.text || '').slice(0, 40)].join('|');
     const seen = new Set((existing || []).map(sig));
     const merged = [...(existing || [])];
     for (const f of incoming || []) {

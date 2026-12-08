@@ -3352,6 +3352,17 @@
    * Extract app context from crawled knowledge graphs
    * This enriches test case generation with real implementation details
    */
+  /** User's crawl-staleness threshold; undefined lets the worker apply its default. */
+  async function readKgStalenessDays() {
+    try {
+      const { kgStalenessDays } = await chrome.storage.sync.get(['kgStalenessDays']);
+      const days = Number(kgStalenessDays);
+      return Number.isFinite(days) && days > 0 ? days : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
   async function extractAppContext(ticketData) {
     try {
       console.log('🔍 [CRAWL DATA] Checking for crawled app context...');
@@ -3386,69 +3397,43 @@
       });
 
       // F18: pick the crawled app that matches THIS ticket, not simply the
-      // largest graph. Previously every ticket was grounded against the biggest
-      // crawl regardless of relevance — with two apps crawled, tickets for the
-      // small app got confidently-wrong entities from the big one. findMatchingApp
-      // scores apps by domain/product mentions in the ticket and only falls back
-      // to merged/largest when nothing matches. (It also handles the single-app
-      // and merged-graph cases internally.)
-      let selectedApp;
-      if (typeof findMatchingApp === 'function') {
-        selectedApp = findMatchingApp(response.apps, ticketData) || response.apps[0];
-      } else {
-        // Defensive fallback (should not happen — content-utils loads first).
-        const merged = response.apps.filter(a => a.url.startsWith('merged_'));
-        const pool = merged.length ? merged : response.apps;
-        selectedApp = pool.reduce((p, c) => (c.pages > p.pages ? c : p), pool[0]);
-      }
+      // largest graph. The best-ranked crawl is the primary; up to two more are
+      // loaded as supporting evidence only when they are plausibly the same
+      // product (same base domain, named by the ticket, or a merged graph) AND
+      // contain ticket-relevant pages. Loading the top 3 unconditionally merged
+      // unrelated crawls in and enforced grounding against them.
+      const selection = selectCrawlsToLoad(response.apps, ticketData);
+      const matchedApp = selection.primary || response.apps[0];
+      console.log(`✅ [CRAWL DATA] Primary crawl: ${matchedApp.url} (${matchedApp.pages} pages, ${matchedApp.features} features)`);
 
-      console.log(`✅ [CRAWL DATA] Selected crawled app (ticket-matched): ${selectedApp.url} (${selectedApp.pages} pages, ${selectedApp.features} features)`);
-      const matchedApp = selectedApp;
-
-      // Load the knowledge graph from background script
-      // Pass ticketData for smart keyword-based filtering
-      console.log('[CRAWL DATA] 📡 Requesting knowledge graph with ticket context...');
-
-      // Query EVERY relevant crawl, not just the best one.
-      //
-      // Only the top-ranked app was loaded, so with a 257-page help-site crawl
-      // and a 70-page app crawl, one of them was silently ignored — and a rule
-      // documented only in the help centre, or a control present only in the app,
-      // was invisible to generation depending on which won.
-      //
-      // Each graph is filtered to the ticket's relevant pages first (the worker
-      // does that), so combining them stays bounded rather than shipping both
-      // crawls wholesale.
-      const ranked = (typeof rankMatchingApps === 'function')
-        ? rankMatchingApps(response.apps, ticketData)
-        : [matchedApp];
-      const toLoad = ranked.slice(0, 3); // bounded: primary + supporting evidence
+      const kgStalenessDays = await readKgStalenessDays();
+      const loadGraph = (app) => chrome.runtime.sendMessage({
+        action: 'loadEmbeddings',
+        data: { appUrl: app.url, ticketData, kgStalenessDays }
+      });
 
       const loaded = [];
-      for (const app of toLoad) {
-        const res = await chrome.runtime.sendMessage({
-          action: 'loadEmbeddings',
-          data: { appUrl: app.url, ticketData }
-        });
-        if (res && res.success && res.result && res.result.knowledgeGraph) {
-          const pageCount = Object.keys(res.result.knowledgeGraph.pages || {}).length;
-          // A crawl that contributes no ticket-relevant page adds nothing but noise.
-          if (pageCount > 0) {
-            loaded.push({ app, result: res.result, pageCount });
-            console.log(`   + ${app.url}: ${pageCount} relevant page(s)`);
-          } else {
-            console.log(`   - ${app.url}: no ticket-relevant pages, skipped`);
-          }
+      for (const app of [matchedApp, ...selection.supporting]) {
+        const isPrimary = app === matchedApp;
+        const res = await loadGraph(app);
+        const kg = res && res.success && res.result && res.result.knowledgeGraph;
+        if (!kg) continue;
+        const pageCount = Object.keys(kg.pages || {}).length;
+        // A crawl that contributes no ticket-relevant page adds nothing but noise.
+        // The primary is kept even then, so its noRelevantPages verdict reaches
+        // the gate (which then admits tests as unverified instead of rejecting).
+        if (pageCount > 0 && (isPrimary || !kg.noRelevantPages)) {
+          loaded.push({ app, result: res.result, pageCount });
+          console.log(`   + ${app.url}: ${pageCount} page(s)${kg.noRelevantPages ? ' (none ticket-relevant)' : ''}`);
+        } else {
+          console.log(`   - ${app.url}: no ticket-relevant pages, skipped`);
         }
       }
 
       let kgResponse;
       if (loaded.length === 0) {
         // Fall back to the primary so the "no relevant pages" path still reports.
-        kgResponse = await chrome.runtime.sendMessage({
-          action: 'loadEmbeddings',
-          data: { appUrl: matchedApp.url, ticketData }
-        });
+        kgResponse = await loadGraph(matchedApp);
       } else if (loaded.length === 1) {
         kgResponse = { success: true, result: loaded[0].result };
       } else {

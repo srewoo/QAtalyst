@@ -293,37 +293,87 @@
    *
    * @returns {Array} apps ordered by how likely they are to be THIS ticket's app
    */
-  function rankMatchingApps(apps, ticketData) {
+  /** Registrable-ish base domain ("a.b.example.com" → "example.com"), or '' if unparseable. */
+  function baseDomainOf(url) {
+    try {
+      const parts = new URL(url).hostname.toLowerCase().split('.');
+      return parts.length >= 2 ? parts.slice(-2).join('.') : parts[0];
+    } catch (_) { return ''; }
+  }
+
+  /**
+   * Score every app against the ticket. `named` is true when the ticket itself
+   * points at the app (host, base domain or product name) — the only signal
+   * that ties a crawl to a ticket rather than to crawl size.
+   * @returns {Array<{app, score, reason, named}>} best first
+   */
+  function scoreMatchingApps(apps, ticketData) {
     const ticketText = `${ticketData.summary || ''} ${ticketData.description || ''}`.toLowerCase();
 
     const scored = (apps || []).map(app => {
       let score = 0;
       let reason = 'fallback';
+      let named = false;
+      const url = String(app.url || '');
+      // Merged graphs are keyed merged_<ts>, which is not a URL — score them
+      // before the URL parse below throws for them.
+      if (url.startsWith('merged_')) {
+        score += 15 + Math.min(10, (app.pages || 0) / 50);
+        return { app, score, reason: 'merged graph', named };
+      }
       try {
-        const host = new URL(app.url).hostname.toLowerCase();
+        const host = new URL(url).hostname.toLowerCase();
         const parts = host.split('.');
         const base = parts.length >= 2 ? parts.slice(-2).join('.') : host;
         const product = parts[parts.length - 2];
 
-        if (ticketText.includes(host)) { score += 100; reason = 'exact host named in ticket'; }
-        else if (ticketText.includes(base)) { score += 40; reason = 'base domain named in ticket'; }
-        else if (product && product.length > 3 && ticketText.includes(product)) { score += 30; reason = 'product name in ticket'; }
+        if (ticketText.includes(host)) { score += 100; reason = 'exact host named in ticket'; named = true; }
+        else if (ticketText.includes(base)) { score += 40; reason = 'base domain named in ticket'; named = true; }
+        else if (product && product.length > 3 && ticketText.includes(product)) { score += 30; reason = 'product name in ticket'; named = true; }
 
         // A docs site is evidence about documentation, not about the product UI.
         // It stays available — a rule may only be written down there — but it must
         // not outrank the application itself.
-        if (isDocsSite(app.url)) { score -= 35; reason += ' (docs site)'; }
+        if (isDocsSite(url)) { score -= 35; reason += ' (docs site)'; }
 
         // Richer crawls break ties, but only as a tiebreaker.
         score += Math.min(10, (app.pages || 0) / 50);
-        if (app.url.startsWith('merged_')) { score += 15; reason = 'merged graph'; }
       } catch (_) { /* unparseable url scores 0 */ }
-      return { app, score, reason };
+      return { app, score, reason, named };
     });
 
     scored.sort((a, b) => b.score - a.score);
     scored.forEach(s => console.log(`   ${s.score.toFixed(1).padStart(6)}  ${s.app.url}  (${s.reason})`));
-    return scored.map(s => s.app);
+    return scored;
+  }
+
+  function rankMatchingApps(apps, ticketData) {
+    return scoreMatchingApps(apps, ticketData).map(s => s.app);
+  }
+
+  /**
+   * Which crawls to load for a ticket. The best-ranked crawl is always the
+   * primary — most tickets never name a host, so requiring that would leave
+   * them with no crawl at all. Up to two more are SUPPORTING crawls, admitted
+   * only when they are plausibly the same product: same base domain as the
+   * primary (e.g. its help centre), named by the ticket, or a merged graph the
+   * user built on purpose. Previously the top 3 loaded regardless, so any
+   * unrelated stored crawl was merged in and grounding was enforced against it.
+   * The host must still drop a supporting crawl that has no ticket-relevant pages.
+   * @returns {{primary: Object|null, supporting: Array<Object>}}
+   */
+  function selectCrawlsToLoad(apps, ticketData, maxSupporting = 2) {
+    const scored = scoreMatchingApps(apps, ticketData);
+    if (!scored.length) return { primary: null, supporting: [] };
+    const primary = scored[0].app;
+    const primaryBase = baseDomainOf(primary.url);
+    const supporting = scored.slice(1)
+      .filter(s => s.named
+        || String(s.app.url || '').startsWith('merged_')
+        || (primaryBase && baseDomainOf(s.app.url) === primaryBase))
+      .slice(0, maxSupporting)
+      .map(s => s.app);
+    return { primary, supporting };
   }
 
   function findMatchingApp(apps, ticketData) {
@@ -512,7 +562,7 @@
             id: form.id,
             action: form.action,
             method: form.method || 'POST',
-            inputs: form.inputs || [],
+            inputs: form.inputs || form.fields || [],
             _relevanceScore: score // Track relevance
           });
         });
@@ -835,6 +885,8 @@ Expected Result: ${expectedResult}`;
     calculateRelevanceScore,
     findMatchingApp,
     rankMatchingApps,
+    scoreMatchingApps,
+    selectCrawlsToLoad,
     isDocsSite,
     extractRelevantContext,
     formatAppContextForPrompt,

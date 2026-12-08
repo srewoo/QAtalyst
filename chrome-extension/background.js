@@ -31,7 +31,6 @@ importScripts('integrations-testmgmt.js');
 importScripts('historical-mining.js');
 
 // Import NEW validation and quality systems
-importScripts('context-checker.js');
 importScripts('semantic-duplicate-detector.js');
 importScripts('coverage-mapper.js');
 
@@ -468,14 +467,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'getFilteredCrawlData') {
     getFilteredCrawlData(request.keywords, request.maxSizeKB)
       .then(result => sendResponse({ success: true, summary: result.summary, matchedPages: result.matchedPages }))
-      .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-
-  // Get crawl data from storage (populated by Settings page crawler)
-  if (request.action === 'getCrawlData') {
-    getCrawlDataFromStorage()
-      .then(data => sendResponse({ success: true, data: data }))
       .catch(error => sendResponse({ success: false, error: error.message }));
     return true;
   }

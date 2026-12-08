@@ -73,14 +73,16 @@ class CrawlerGraphMethods {
       }
     }
 
-    // Content hash as a fallback for servers that send no validators.
-    if (previous._contentHash) {
+    // Raw-body hash as a fallback for servers that send no validators. Compared
+    // against _bodyHash (hash of the raw response recorded at crawl time), never
+    // _contentHash, which hashes rendered text and so never matches a raw body.
+    if (previous._bodyHash) {
       try {
         const res = await fetch(url, { credentials: 'include', cache: 'no-cache' });
         if (!res.ok) return { recrawl: true, reason: `freshness probe returned HTTP ${res.status}` };
         const body = await res.text();
         const hash = WebAppCrawler.hashContent(body);
-        return hash === previous._contentHash
+        return hash === previous._bodyHash
           ? { recrawl: false, reason: 'content hash unchanged' }
           : { recrawl: true, reason: 'content hash changed' };
       } catch (e) {
