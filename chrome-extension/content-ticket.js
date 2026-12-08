@@ -330,8 +330,7 @@
     };
 
     // Extract summary
-    const summaryEl = document.querySelector('[data-testid="issue.views.issue-base.foundation.summary.heading"]') ||
-                     document.querySelector('#summary-val');
+    const summaryEl = findSummaryHeading();
     if (summaryEl) {
       data.summary = summaryEl.textContent.trim();
     }
@@ -951,7 +950,22 @@
   // later version was the one actually used at every call site. Both are now in
   // content-utils.js as the single effective extractTicketKeywords.
 
+  /**
+   * The issue's title element, across Jira versions. Jira Cloud renamed it to
+   * `work.item.summary.heading` (seen on mindtickle.atlassian.net, 2026-12-08);
+   * the panel waited for the old name forever and never appeared. The suffix
+   * match keeps working if the prefix changes again.
+   */
+  function findSummaryHeading() {
+    return document.querySelector('[data-testid="work.item.summary.heading"]') ||
+      document.querySelector('[data-testid="issue.views.issue-base.foundation.summary.heading"]') ||
+      document.querySelector('[data-testid$="summary.heading"]') ||
+      document.querySelector('#summary-val') ||
+      document.querySelector('.issue-header');
+  }
+
   const api = {
+    findSummaryHeading,
     loadAndDecryptSettings,
     fetchTicketDataFromAPI,
     extractVisibleText,

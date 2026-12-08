@@ -193,9 +193,62 @@ class PlannerAgent {
     // Validate the LLM's chosen tool exists; otherwise fall back.
     const validTools = new Set(this.tools.getToolSpecs().map(t => t.name));
     if (llmDecision && validTools.has(llmDecision.tool)) {
-      return { ...llmDecision, source: 'llm' };
+      return this.steerDecision({ ...llmDecision, source: 'llm' });
     }
     return { ...this.deterministicDecision(), source: 'fallback' };
+  }
+
+  /**
+   * Keep a free-running model on the open obligations. Found by the real-model
+   * eval (RE-11256, gpt-5.4-mini): shown the uncovered criteria, the model still
+   * re-proposed pagination four times and searched six times, collected 18
+   * duplicate rejections, and never attempted three open criteria.
+   *   - a proposal not aimed at an open obligation is re-aimed at the least-tried one
+   *   - two evidence-gathering steps in a row become a proposal for that obligation
+   * Each obligation gets at most two focused attempts (shared with the fallback).
+   */
+  steerDecision(d) {
+    if (this.settings.enablePlannerSteering === false || d.tool === 'finish') return d;
+    const target = this.nextOpenObligation();
+    if (!target) return d;
+    if (d.tool === 'propose_tests') {
+      const focus = String((d.input && d.input.focus) || '');
+      const aimed = this.openObligations().find(o => overlap(focus, o) >= 0.5);
+      // Aimed at an open obligation that still has attempts left: let it run.
+      // Past two attempts it is re-aimed like any other proposal, or the model
+      // circles one criterion (7 tries at "responsive on mobile" in the eval).
+      if (aimed && (this._acAttempts.get(aimed) || 0) < 2) { this.noteAttempt(aimed); return d; }
+      this.noteAttempt(target);
+      return { ...d, source: 'llm+steered', thought: `${d.thought || ''} [re-aimed at an open obligation]`.trim(),
+        input: { ...(d.input || {}), category: this.categoryForObligation(target), focus: `Acceptance criterion: ${target}` } };
+    }
+    const prev = this.transcript[this.transcript.length - 1];
+    if (prev && prev.tool !== 'propose_tests') {
+      this.noteAttempt(target);
+      return { tool: 'propose_tests', source: 'llm+steered', thought: `evidence gathered; cover the next open obligation`,
+        input: { category: this.categoryForObligation(target), count: Math.min(this.budget.batchSize, this.remainingBudget()), focus: `Acceptance criterion: ${target}` } };
+    }
+    return d;
+  }
+
+  /** Uncovered obligations, contradicted first. */
+  openObligations() {
+    const ac = this.lastCoverage && this.lastCoverage.acCoverage;
+    if (!ac || !ac.applicable) return [];
+    return [...(ac.contradictions || []).map(c => c.text), ...(ac.uncovered || []).map(u => u.text)].filter(Boolean);
+  }
+
+  /** The open obligation with the fewest focused attempts, if any is still worth trying. */
+  nextOpenObligation() {
+    this._acAttempts = this._acAttempts || new Map();
+    const open = this.openObligations().filter(t => (this._acAttempts.get(t) || 0) < 2);
+    if (!open.length || this.remainingBudget() <= 0) return null;
+    return open.reduce((a, b) => ((this._acAttempts.get(b) || 0) < (this._acAttempts.get(a) || 0) ? b : a));
+  }
+
+  noteAttempt(text) {
+    this._acAttempts = this._acAttempts || new Map();
+    this._acAttempts.set(text, (this._acAttempts.get(text) || 0) + 1);
   }
 
   /** Deterministic next action — guarantees progress without a cooperative LLM. */
@@ -290,6 +343,9 @@ class PlannerAgent {
     } else if (decision.tool === 'run_coverage_check' && usableCoverage(observation)) {
       this.lastCoverage = observation;
     }
+    // Accepted tests change what is open: refresh (a local computation) so the
+    // next decision is not steered at an obligation that is already covered.
+    if (decision.tool === 'propose_tests' && result && result.accepted > 0) await this.measureCoverage();
 
     // F12: progress is "the run learned or produced something", not "a test was
     // accepted this step". The old tool-agnostic counter treated a successful
@@ -682,6 +738,16 @@ function defaultAllocate(weights, total) {
   const sorted = entries.sort((a, b) => (b[1] * total % 1) - (a[1] * total % 1));
   for (let i = 0; i < sorted.length && rem > 0; i++) { counts[sorted[i][0]]++; rem--; }
   return counts;
+}
+
+/** Share of the shorter text's significant words found in the other. */
+function overlap(a, b) {
+  const words = (s) => new Set(String(s || '').toLowerCase().replace(/^acceptance criterion:\s*/, '').match(/[a-z0-9]{4,}/g) || []);
+  const A = words(a), B = words(b);
+  if (!A.size || !B.size) return 0;
+  let n = 0;
+  for (const w of A) if (B.has(w)) n++;
+  return n / Math.min(A.size, B.size);
 }
 
 function clip(s, n) { s = s == null ? '' : String(s); return s.length > n ? s.slice(0, n) + '…' : s; }

@@ -41,6 +41,7 @@ const SCHEMA = {
   enableDedupJudge: { type: 'boolean', default: true, consumedBy: 'background:agentic:dedup-judge' },
   enableStoryAsks: { type: 'boolean', default: true, consumedBy: 'background:agentic:story-asks' },
   enableNegativeFloor: { type: 'boolean', default: true, consumedBy: 'agent-loop:nextDepthProposal' },
+  enablePlannerSteering: { type: 'boolean', default: true, consumedBy: 'agent-loop:steerDecision' },
   enableTestLenses: { type: 'boolean', default: true, consumedBy: 'background:agentic:test-lenses' },
   enableRequirementExtraction: { type: 'boolean', default: true, consumedBy: 'background:agentic:requirement-extractor' },
   // Off until calibrated against the labelled eval set (IMPROVEMENT_PLAN Phase 0).

@@ -38,8 +38,8 @@ describe('version consistency', () => {
     expect(start).toBeGreaterThan(-1);
     // Take the current-release block, up to where older releases are listed.
     const block = optionsHtml.slice(start, start + 6000);
-    // Features shipped in 14.0 — a stale block would mention none of them.
-    for (const feature of [/Ollama/i, /reasoning model/i, /incremental/i]) {
+    // Features shipped in 14.1 — a stale block would mention none of them.
+    for (const feature of [/merge request/i, /&lt;TBD&gt;/, /Final review/i]) {
       expect(block).toMatch(feature);
     }
   });

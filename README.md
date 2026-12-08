@@ -1,6 +1,6 @@
 # QAtalyst
 
-**Grounded, coverage-checked test cases for Jira tickets.** A Chrome extension (Manifest V3, v14.0). For coding agents, the same method ships as a portable skill.
+**Grounded, coverage-checked test cases for Jira tickets.** A Chrome extension (Manifest V3, v14.1). For coding agents, the same method ships as a portable skill.
 
 Paste-a-ticket-into-a-chatbot test generation has three failure modes: it invents UI that doesn't exist, it repeats itself, and it quietly skips acceptance criteria. QAtalyst is built around stopping all three. It crawls the app under test, and every generated test must reference real fields, buttons, routes and APIs, be about *this* ticket, and be new — or it is repaired or rejected. Generation doesn't stop while an acceptance criterion is still uncovered.
 

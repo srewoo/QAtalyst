@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "QAtalyst - AI Test Case Generator",
-  "version": "14.0",
+  "version": "14.1",
   "description": "AI test case generator for Jira. Turn tickets, requirements & acceptance criteria into positive, negative & edge-case tests.",
   "permissions": [
     "storage",
@@ -48,7 +48,9 @@
     {
       "matches": [
         "https://*.atlassian.net/browse/*",
-        "https://*.jira.com/browse/*"
+        "https://*.atlassian.net/jira/*",
+        "https://*.jira.com/browse/*",
+        "https://*.jira.com/jira/*"
       ],
       "js": [
         "graph-filter.js",

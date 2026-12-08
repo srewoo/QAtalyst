@@ -160,6 +160,10 @@ async function buildAgenticResult({ result, ticketData, settings, knowledgeGraph
       obligations: codeChange.obligations.map(o => ({ text: o.text, kind: o.kind, ref: o.ref, source: o.source }))
     } : null,
     distribution: result.distribution,
+    // Compact planner trace: which tool each step chose and why, so an early
+    // stop can be diagnosed (the real-model eval reads it).
+    plannerTrace: (result.transcript || []).slice(0, 60).map(t => ({ step: t.step, tool: t.tool, source: t.source,
+      focus: String((t.input && t.input.focus) || (t.input && t.input.query) || '').slice(0, 120), thought: String(t.thought || '').slice(0, 120) })),
     statistics: {
       total: result.testCases.length,
       ...result.stats,
@@ -168,7 +172,10 @@ async function buildAgenticResult({ result, ticketData, settings, knowledgeGraph
     },
     // Final-review removals first: they are whole tests a user saw being built.
     rejected: [...(result.rejected || []).filter(r => r.stage === 'review'), ...(result.rejected || []).filter(r => r.stage !== 'review')]
-      .slice(0, 50).map(r => ({ title: r.test?.title, stage: r.stage, reason: r.reason })),
+      .slice(0, 50).map(r => ({ title: r.test?.title, stage: r.stage, reason: r.reason,
+        // The rejected test's content, so a reviewer (and the eval) can judge the call.
+        steps: (Array.isArray(r.test?.steps) ? r.test.steps : []).slice(0, 8).map(x => String(x).slice(0, 200)),
+        expected_result: String(r.test?.expected_result || '').slice(0, 300) })),
     // F15: surface why similar cases were kept apart, alongside why others were removed.
     preservedDistinctions: result.preservedDistinctions || []
   };

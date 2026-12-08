@@ -60,4 +60,13 @@ describe('identifyTechniques', () => {
     expect(r).toMatchObject({ ran: false, obligations: [], promptText: '' });
     expect(r.unavailableReason).toMatch(/timeout/);
   });
+
+  it('follows the ticket\'s wording when the model mixes up a minimum and a maximum', () => {
+    const txt = 'Uploads up to 100 KB are accepted. A note must be at least 3 characters.';
+    const o = T.obligationsFrom([
+      { name: 'Boundary Value Analysis', field: 'upload size', min: 100, max: null },
+      { name: 'Boundary Value Analysis', field: 'note', min: null, max: 3 }
+    ], txt).map(x => x.text);
+    expect(o).toEqual(['Boundary: upload size must accept 100 and reject 101', 'Boundary: note must accept 3 and reject 2']);
+  });
 });

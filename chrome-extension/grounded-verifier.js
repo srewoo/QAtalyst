@@ -529,18 +529,29 @@ class GroundedVerifier {
 
   findApis(text) {
     const out = [];
+    // '.' and ':' are legal inside a path (/v1.2/, /:id) but not at its end: a
+    // sentence's full stop ("…calls GET /api/chat/sessions.") was read as part of
+    // the path, so a real endpoint failed to match the crawl and the test was
+    // rejected as invented (found by the real-model eval on RE-11256).
+    const trim = (p) => p.replace(/[.:]+$/, '');
     const re = /\b(GET|POST|PUT|PATCH|DELETE)\s+(\/[\w\-/{}:.]+)/g;
-    let m; while ((m = re.exec(text)) !== null) out.push(`${m[1]} ${m[2]}`);
+    let m; while ((m = re.exec(text)) !== null) out.push(`${m[1]} ${trim(m[2])}`);
     // bare /api/... endpoints
-    const re2 = /\b(\/api\/[\w\-/{}:.]+)/g;
-    while ((m = re2.exec(text)) !== null) out.push(`GET ${m[1]}`);
+    // `\b` before "/" needs a word character in front of it, so a bare path after
+    // a space never matched; use an explicit boundary. Skip paths already read
+    // with their method above.
+    const re2 = /(?:^|[^\w/])(\/api\/[\w\-/{}:.]+)/g;
+    while ((m = re2.exec(text)) !== null) {
+      const p = trim(m[1]);
+      if (!out.some(o => o.endsWith(` ${p}`))) out.push(`GET ${p}`);
+    }
     return out;
   }
 
   findRoutes(text) {
     const out = [];
     const re = /https?:\/\/[^\s"'`)]+/g;
-    let m; while ((m = re.exec(text)) !== null) { const p = pathOf(m[0]); if (p) out.push(p); }
+    let m; while ((m = re.exec(text)) !== null) { const p = pathOf(m[0].replace(/[.,;:!?]+$/, '')); if (p) out.push(p); }
     return out;
   }
 

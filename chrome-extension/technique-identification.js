@@ -92,6 +92,19 @@ const named = (s, lower) => s && lower.includes(s.toLowerCase());
 /** The field itself must be named in the source, or "1" stated for another field would license it. */
 const fieldNamed = (field, lower) => String(field || '').toLowerCase().split(/[^a-z0-9]+/).some(w => w.length > 3 && lower.includes(w));
 
+/** 'max' | 'min' | null: what the ticket's wording just before a number says it is. */
+function boundKind(n, text) {
+  const re = new RegExp(`([^.\\n]{0,40})(?:^|[^\\d.])${String(n).replace('.', '\\.')}(?![\\d])`, 'i');
+  const m = String(text).match(re);
+  if (!m) return null;
+  const before = m[1].toLowerCase();
+  if (/\b(max(?:imum)?|up to|at most|no more than|not exceed|limit(?:ed)? to|less than|under|over|more than|above)\b/.test(before)) {
+    return /\b(more than|over|above)\b/.test(before) ? 'min' : 'max';
+  }
+  if (/\b(min(?:imum)?|at least|no less than)\b/.test(before)) return 'min';
+  return null;
+}
+
 /** Countable obligations, only where the source text states the values. */
 function obligationsFrom(techniques, sourceText) {
   const text = String(sourceText || '');
@@ -100,8 +113,15 @@ function obligationsFrom(techniques, sourceText) {
   for (const t of techniques) {
     if (t.name === 'Boundary Value Analysis') {
       if (!fieldNamed(t.field, lower)) continue;
-      if (t.max !== null && stated(t.max, text)) out.push(`Boundary: ${t.field} must accept ${t.max} and reject ${t.max + 1}`);
-      if (t.min !== null && stated(t.min, text)) out.push(`Boundary: ${t.field} must accept ${t.min} and reject ${t.min - 1}`);
+      // The model may call a maximum a minimum (real-model eval, DEF-DETECT:
+      // "up to 100 KB" came back as min 100, an obligation no correct app can
+      // meet). Where the ticket's own wording says which bound a number is, it wins.
+      const max = t.max !== null && stated(t.max, text) && boundKind(t.max, text) !== 'min' ? t.max
+        : (t.min !== null && stated(t.min, text) && boundKind(t.min, text) === 'max' ? t.min : null);
+      const min = t.min !== null && stated(t.min, text) && boundKind(t.min, text) !== 'max' ? t.min
+        : (t.max !== null && stated(t.max, text) && boundKind(t.max, text) === 'min' ? t.max : null);
+      if (max !== null) out.push(`Boundary: ${t.field} must accept ${max} and reject ${max + 1}`);
+      if (min !== null && min !== max) out.push(`Boundary: ${t.field} must accept ${min} and reject ${min - 1}`);
     } else if (t.name === 'State Transition') {
       for (const x of t.transitions) {
         if (named(x.from, lower) && named(x.to, lower)) {
@@ -163,7 +183,7 @@ async function identifyTechniques(ticketData, callAI, settings = {}) {
   return out;
 }
 
-const api = { identifyTechniques, parseTechniques, obligationsFrom, formatForPrompt, SYSTEM };
+const api = { identifyTechniques, parseTechniques, obligationsFrom, formatForPrompt, boundKind, SYSTEM };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 if (typeof self !== 'undefined') self.TechniqueIdentification = api;
 })();

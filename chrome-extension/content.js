@@ -1026,15 +1026,21 @@
   }
 
   // Wait for Jira page to load
+  /**
+   * Wait for the issue view to render. Never forever: if Jira renames its title
+   * element again, the panel still appears after WAIT_MAX_MS (the ticket key
+   * comes from the URL, and the ticket data from the REST API) instead of
+   * silently never showing, which is what happened when Jira renamed it.
+   */
   function waitForJiraLoad() {
+    const WAIT_MAX_MS = 10000;
+    const started = Date.now();
     return new Promise((resolve) => {
       const checkInterval = setInterval(() => {
-        const issueView = document.querySelector('[data-testid="issue.views.issue-base.foundation.summary.heading"]') ||
-                         document.querySelector('#summary-val') ||
-                         document.querySelector('.issue-header');
-        
-        if (issueView) {
+        const found = findSummaryHeading();
+        if (found || Date.now() - started > WAIT_MAX_MS) {
           clearInterval(checkInterval);
+          if (!found) console.warn('[QAtalyst] Jira issue title not found after 10s — showing the panel anyway; ticket details come from the REST API.');
           resolve();
         }
       }, 500);

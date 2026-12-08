@@ -74,7 +74,8 @@ function recordOf(fx, resp, meta) {
     acCoverage: resp && resp.acCoverage, coverageLabel: resp && resp.coverageLabel,
     evidence: resp && resp.evidence, degradations: (resp && resp.degradations) || [],
     rejected: (resp && resp.rejected) || [], preservedDistinctions: (resp && resp.preservedDistinctions) || [],
-    statistics: resp && resp.statistics
+    statistics: resp && resp.statistics,
+    plannerTrace: (resp && resp.plannerTrace) || []
   };
 }
 
