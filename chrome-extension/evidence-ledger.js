@@ -79,12 +79,6 @@ function buildEvidenceLedger(s = {}) {
     else rows.push(row('Existing test suite', e.count ? 'used' : 'empty', `${e.count || 0} existing case(s) compared`));
   }
 
-  const js = s.jirashastra;
-  if (js && js.enabled) {
-    if (!js.ok) rows.push(row('MT QA Hub coverage (JiraShastra)', 'errored', js.reason));
-    else rows.push(row('MT QA Hub coverage (JiraShastra)', js.count ? 'used' : 'empty', `${js.count} existing case(s) compared`));
-  }
-
   for (const [state, label] of [[s.extraction, 'AI requirement reading'], [s.techniques, 'Test design techniques'], [s.embeddings, 'Provider embeddings']]) {
     if (!state) continue;
     if (!state.enabled) rows.push(row(label, 'off', 'switched off in settings'));

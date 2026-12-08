@@ -84,3 +84,8 @@ android-sdk/
 *.md
 chrome-extension/e2e/export-check/generated.spec.js
 test-results/
+
+# Real-model eval: private ticket text, run records and human labels stay local
+chrome-extension/eval/corpus/
+chrome-extension/eval/results/
+chrome-extension/eval/labels/

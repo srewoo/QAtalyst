@@ -51,7 +51,7 @@ The category mix (positive, negative, edge, regression, integration, security, a
 | No crawl yet | Tests are grounded against the linked Figma design's screens, buttons and fields, and labelled `design` |
 | Providers | OpenAI, Anthropic Claude, Google Gemini, AWS Bedrock, Ollama (local); model list fetched live from the provider |
 | Sources | Confluence, Figma, Google Docs, Jira attachments, past Jira bugs |
-| Export | Jira comment, CSV, clipboard, TestRail, Zephyr Scale, Zephyr Squad, Xray, Qmetry; optional de-dup against an existing TestRail suite. Optional JiraShastra connector: de-dup against MT QA Hub and push to MT Test Studio |
+| Export | Jira comment, CSV, clipboard, TestRail, Zephyr Scale, Zephyr Squad, Xray, Qmetry; optional de-dup against an existing TestRail suite. |
 
 ## Quick start
 
@@ -141,6 +141,7 @@ chrome-extension/
   key-vault.js             optional passphrase protection for API keys
   crawler-{page,urls,graph,tuning}.js   WebAppCrawler methods, split from crawler.js
   bg-{connections,context,generation,agentic,export}.js   worker handlers, split from background.js
+  bg-agentic-{evidence,setup,checks,result,support,regenerate}.js   the agentic handler's steps
   popup.*, options.*       toolbar popup (crawler) and Advanced Settings
   tests/                   Vitest unit + sandbox tests
   e2e/                     Playwright flows against the loaded extension
@@ -159,7 +160,30 @@ npm run eval:loop        # drives the live planner loop on fixtures (coverage re
 npm run test:export      # real Chromium, no credentials: exported spec vs a local app, Verify-in-app
                          # inside the real extension, and the whole panel flow with a fake local model
 npm run build            # → qatalyst-v<version>-webstore.zip (verifies every loaded file ships)
+npm run lint             # ESLint (shared worker/content globals are computed, see .eslintrc.js)
+npm run eval:pairs       # labelled near-duplicate pairs vs the gate; any false merge fails
 ```
+
+### Real-model evaluation
+
+Measures the shipped pipeline with a real provider. Ticket text, run records and labels stay in gitignored folders under `chrome-extension/eval/`.
+
+```bash
+# 1. Add tickets to the private corpus (read-only Jira GET; crawl = popup export, optional)
+JIRA_BASE_URL=… JIRA_EMAIL=… JIRA_API_TOKEN=… npm run eval:add-ticket -- PROJ-123 --crawl crawl.json
+# 2. Run the real pipeline on every ticket (records calls, tokens, time, scores)
+EVAL_PROVIDER=openai EVAL_MODEL=<model> OPENAI_API_KEY=… npm run eval:real
+# 3. Independent judges, side by side (set any of OpenAI / Anthropic / Gemini)
+ANTHROPIC_API_KEY=… JUDGE_CLAUDE_MODEL=<model> npm run eval:judge -- --latest
+# 4. Two people label each run independently, then check agreement and report
+npm run eval:labels -- worksheet <run-id> <name>
+npm run eval:labels -- agreement
+npm run eval:labels -- report <run-id>
+# 5. Thresholds from the labels (never applied automatically)
+npm run eval:calibrate -- --run <run-id>
+```
+
+Live checks: `node scripts/check-code-links.js <pr/mr urls>` and `node scripts/check-jira-links.js PROJ-123` (read-only).
 
 Content scripts and the service worker are plain scripts that share one global scope per context, not ES modules. Files that are split out follow one pattern: an IIFE that publishes an explicit API on the global and also sets `module.exports` for tests. Load order lives in `manifest.json` (content scripts) and the `importScripts` calls at the top of `background.js`. `tests/scriptLoading.test.js` loads both lists in browser order.
 

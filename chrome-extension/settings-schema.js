@@ -73,11 +73,6 @@ const SCHEMA = {
   githubEnterpriseUrl: { type: 'string', default: '', consumedBy: 'code-change-fetcher' },
   gitlabToken: { type: 'string', default: '', secret: true, consumedBy: 'code-change-fetcher' },
   gitlabBaseUrl: { type: 'string', default: 'https://gitlab.com', consumedBy: 'code-change-fetcher' },
-  // ── optional JiraShastra backend (jirashastra-connector.js; read in the worker) ──
-  enableJirashastra: { type: 'boolean', default: false, consumedBy: 'jirashastra-connector' },
-  jirashastraUrl: { type: 'string', default: '', consumedBy: 'jirashastra-connector' },
-  jirashastraApiKey: { type: 'string', default: '', secret: true, consumedBy: 'jirashastra-connector' },
-  jirashastraTenant: { type: 'string', default: '', consumedBy: 'jirashastra-connector' },
   googleApiKey: { type: 'string', default: '', secret: true, consumedBy: 'integrations' },
   testrailUrl: { type: 'string', default: '', consumedBy: 'integrations:TestRail' },
   testrailUsername: { type: 'string', default: '', consumedBy: 'integrations:TestRail' },
