@@ -2093,10 +2093,6 @@
           <span class="btn-icon">▶️</span>
           <span>Verify in app</span>
         </button>
-        <button class="qatalyst-btn secondary" id="push-jirashastra-btn" data-testid="push-jirashastra-btn" hidden style="width: 100%; margin-top: 8px;" title="Push these tests to MT Test Studio through JiraShastra">
-          <span class="btn-icon">🔌</span>
-          <span>Push to MT Test Studio (JiraShastra)</span>
-        </button>
         <div id="run-results" data-testid="run-results" style="margin-top: 8px;"></div>
         <button class="qatalyst-btn" id="cancel-upload-btn" style="display: none; background: #ef4444; color: white; width: 100%; margin-top: 8px;">
           <span class="btn-icon">🛑</span>
@@ -2124,13 +2120,6 @@
       await exportPlaywright(getFilteredTestCases(data.testCases));
     });
 
-    // Plan Phase 5: shown only when the JiraShastra connector is switched on.
-    chrome.storage.sync.get(['enableJirashastra']).then(({ enableJirashastra }) => {
-      const btn = document.getElementById('push-jirashastra-btn');
-      if (!btn || !enableJirashastra) return;
-      btn.hidden = false;
-      btn.addEventListener('click', () => pushToJirashastra(getFilteredTestCases(data.testCases)));
-    }).catch(() => { /* connector stays hidden */ });
 
     document.getElementById('export-to-test-mgmt-btn')?.addEventListener('click', async () => {
       const testsToExport = getFilteredTestCases(data.testCases);
@@ -2577,31 +2566,6 @@
     box.innerHTML = `<div class="quality-block"><h5>Run in app: ${escapeHtml(summary)}</h5>
       <p class="quality-note">🟡 partial = passed, but some steps were manual or needed test data and were not executed.${executed ? ` ${executed} test(s) are now marked as executed in the app.` : ''}${res.memory ? ` Remembered for ${escapeHtml(res.memory.host)}: ${res.memory.selectors} selector(s), ${res.memory.missingLabels} control(s) not found.` : ''}</p>
       <ul style="margin: 4px 0 0 16px; padding: 0;">${rows}</ul></div>`;
-  }
-
-  /**
-   * Plan Phase 5: push the reviewed suite to MT Test Studio through JiraShastra.
-   * A write to another system, so it is confirmed first; JiraShastra's
-   * idempotency key means pushing the same suite twice does not duplicate it.
-   */
-  async function pushToJirashastra(testCases) {
-    const box = document.getElementById('run-results');
-    if (!box || !testCases.length) return;
-    const tbd = testCases.filter(t => /<TBD/.test(`${t.expected_result || ''} ${(t.steps || []).join(' ')}`)).length;
-    const ok = window.confirm(`Push ${testCases.length} test(s) for ${extractTicketKey() || 'this ticket'} to MT Test Studio through JiraShastra?` +
-      (tbd ? `\n\n${tbd} of them still contain <TBD> values; they will be tagged "needs-input".` : ''));
-    if (!ok) return;
-    box.innerHTML = '<div class="quality-note">🔌 Pushing to MT Test Studio…</div>';
-    const ticketData = { ...(currentTicketData || {}), key: extractTicketKey() || (currentTicketData && currentTicketData.key) };
-    const res = await chrome.runtime.sendMessage({ action: 'pushToJirashastra', data: { ticketData, tests: testCases } });
-    if (!res || res.error) {
-      box.innerHTML = `<div class="tc-warning">⚠️ ${escapeHtml((res && res.error) || 'The push did not start.')}</div>`;
-      return;
-    }
-    const verdict = res.ok ? '✅ Pushed' : (res.status === 'needs_reconciliation' ? '⚠️ Partly pushed — needs reconciliation in JiraShastra' : `⚠️ Push ended ${escapeHtml(res.status || 'with an error')}`);
-    box.innerHTML = `<div class="quality-block" data-testid="jirashastra-push-result"><h5>${verdict}: ${Number(res.pushed) || 0} test(s)</h5>
-      <p class="quality-note">Run ${escapeHtml(res.runId || '')}</p>
-      ${res.message ? `<details><summary>JiraShastra response</summary><pre style="white-space:pre-wrap;">${escapeHtml(res.message)}</pre></details>` : ''}</div>`;
   }
 
   /** Download a Playwright spec for these tests (playwright-export.js). */

@@ -1,0 +1,355 @@
+{
+  "description": "Synthetic labelled near-duplicate pairs (IMPROVEMENT_PLAN 0.4). Author-labelled, not human-labelled: a regression check for the gate, not the measurement \u2014 the human pair labels from labels.js are.",
+  "pairs": [
+    {
+      "a": {
+        "title": "Verify that admin is able to delete an invoice",
+        "steps": [
+          "Open the invoice \"INV-1\"",
+          "Click \"Delete\""
+        ],
+        "expected_result": "The invoice is removed from the list"
+      },
+      "b": {
+        "title": "Verify that learner is able to delete an invoice",
+        "steps": [
+          "Open the invoice \"INV-1\"",
+          "Click \"Delete\""
+        ],
+        "expected_result": "The invoice is removed from the list"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "persona"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Verify that manager is able to approve a request",
+        "steps": [
+          "Open the request",
+          "Click \"Approve\""
+        ],
+        "expected_result": "The request status becomes Approved"
+      },
+      "b": {
+        "title": "Verify that viewer is able to approve a request",
+        "steps": [
+          "Open the request",
+          "Click \"Approve\""
+        ],
+        "expected_result": "The request status becomes Approved"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "persona"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Owner can delete an invoice",
+        "steps": [
+          "Open the invoice \"INV-1\"",
+          "Click \"Delete\""
+        ],
+        "expected_result": "The invoice is deleted"
+      },
+      "b": {
+        "title": "Owner cannot delete a paid invoice",
+        "steps": [
+          "Open a paid invoice",
+          "Click \"Delete\""
+        ],
+        "expected_result": "The Delete button is disabled and the invoice is not deleted"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "polarity"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Note of 500 characters is accepted",
+        "steps": [
+          "Type 500 characters in the \"Note\" field",
+          "Click \"Save\""
+        ],
+        "expected_result": "The note is saved"
+      },
+      "b": {
+        "title": "Note of 501 characters is rejected",
+        "steps": [
+          "Type 501 characters in the \"Note\" field",
+          "Click \"Save\""
+        ],
+        "expected_result": "A length error is shown and the note is not saved"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "boundary"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Upload a 10 MB file",
+        "steps": [
+          "Choose a 10 MB file",
+          "Click \"Upload\""
+        ],
+        "expected_result": "The file is uploaded"
+      },
+      "b": {
+        "title": "Upload a 11 MB file",
+        "steps": [
+          "Choose a 11 MB file",
+          "Click \"Upload\""
+        ],
+        "expected_result": "The file is uploaded"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "boundary"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Sign up with a valid email",
+        "steps": [
+          "Type \"a@b.co\" in the \"Email\" field",
+          "Click \"Sign up\""
+        ],
+        "expected_result": "The account is created"
+      },
+      "b": {
+        "title": "Sign up with a malformed email",
+        "steps": [
+          "Type \"a@b\" in the \"Email\" field",
+          "Click \"Sign up\""
+        ],
+        "expected_result": "An invalid email error is shown"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "data-variant"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Publish a draft course",
+        "steps": [
+          "Open a draft course",
+          "Click \"Publish\""
+        ],
+        "expected_result": "The course is published"
+      },
+      "b": {
+        "title": "Publish an archived course",
+        "steps": [
+          "Open an archived course",
+          "Click \"Publish\""
+        ],
+        "expected_result": "The course is published"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "precondition"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Export report on iOS",
+        "steps": [
+          "Open the report on the iOS app",
+          "Tap \"Export\""
+        ],
+        "expected_result": "A PDF is shared"
+      },
+      "b": {
+        "title": "Export report on Android",
+        "steps": [
+          "Open the report on the Android app",
+          "Tap \"Export\""
+        ],
+        "expected_result": "A PDF is shared"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "platform-behaviour"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Create a tag",
+        "steps": [
+          "Open Tags",
+          "Click \"New tag\"",
+          "Type \"Q4\" in the \"Name\" field",
+          "Click \"Save\""
+        ],
+        "expected_result": "The tag Q4 appears in the list"
+      },
+      "b": {
+        "title": "Delete a tag",
+        "steps": [
+          "Open Tags",
+          "Select the tag \"Q4\"",
+          "Click \"Delete\""
+        ],
+        "expected_result": "The tag Q4 is removed from the list"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "data-variant"
+      },
+      "note": "different operation"
+    },
+    {
+      "a": {
+        "title": "Logged-in user sees the dashboard",
+        "steps": [
+          "Sign in",
+          "Open /dashboard"
+        ],
+        "expected_result": "The dashboard is shown"
+      },
+      "b": {
+        "title": "Logged-out user is redirected from the dashboard",
+        "steps": [
+          "Sign out",
+          "Open /dashboard"
+        ],
+        "expected_result": "The user is redirected to the sign-in page"
+      },
+      "label": {
+        "verdict": "DISTINCT",
+        "differentiator": "precondition"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Verify the invoice list shows each invoice number and total",
+        "steps": [
+          "Open \"Invoices\""
+        ],
+        "expected_result": "Each row shows the invoice number and total amount"
+      },
+      "b": {
+        "title": "Invoice list displays invoice number and total for every invoice",
+        "steps": [
+          "Open \"Invoices\""
+        ],
+        "expected_result": "Every row shows its invoice number and the total amount"
+      },
+      "label": {
+        "verdict": "DUPLICATE",
+        "differentiator": "wording-only"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Saving a valid profile shows a success message",
+        "steps": [
+          "Open \"Profile\"",
+          "Type \"Ann\" in the \"Name\" field",
+          "Click \"Save\""
+        ],
+        "expected_result": "A success message is shown"
+      },
+      "b": {
+        "title": "Success message appears after saving a valid profile",
+        "steps": [
+          "Open \"Profile\"",
+          "Type \"Ann\" in the \"Name\" field",
+          "Click \"Save\""
+        ],
+        "expected_result": "A success message appears"
+      },
+      "label": {
+        "verdict": "DUPLICATE",
+        "differentiator": "wording-only"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Search returns matching courses",
+        "steps": [
+          "Type \"sales\" in the \"Search\" field",
+          "Press Enter"
+        ],
+        "expected_result": "Courses whose title contains sales are listed"
+      },
+      "b": {
+        "title": "Searching for a term lists the matching courses",
+        "steps": [
+          "Type \"sales\" in the \"Search\" field",
+          "Press Enter"
+        ],
+        "expected_result": "Courses with sales in the title are listed"
+      },
+      "label": {
+        "verdict": "DUPLICATE",
+        "differentiator": "wording-only"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Cancel closes the dialog without saving",
+        "steps": [
+          "Open \"New tag\"",
+          "Type \"Q4\" in the \"Name\" field",
+          "Click \"Cancel\""
+        ],
+        "expected_result": "The dialog closes and no tag is created"
+      },
+      "b": {
+        "title": "Clicking Cancel discards the new tag and closes the dialog",
+        "steps": [
+          "Open \"New tag\"",
+          "Type \"Q4\" in the \"Name\" field",
+          "Click \"Cancel\""
+        ],
+        "expected_result": "The dialog is closed and no tag is created"
+      },
+      "label": {
+        "verdict": "DUPLICATE",
+        "differentiator": "wording-only"
+      },
+      "note": ""
+    },
+    {
+      "a": {
+        "title": "Active chat is highlighted in the sidebar",
+        "steps": [
+          "Open the copilot",
+          "Select a chat"
+        ],
+        "expected_result": "The selected chat is highlighted"
+      },
+      "b": {
+        "title": "The currently selected chat session is visually highlighted",
+        "steps": [
+          "Open the copilot",
+          "Select a chat"
+        ],
+        "expected_result": "The selected chat session is highlighted"
+      },
+      "label": {
+        "verdict": "DUPLICATE",
+        "differentiator": "wording-only"
+      },
+      "note": ""
+    }
+  ]
+}

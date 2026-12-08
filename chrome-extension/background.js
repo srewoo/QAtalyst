@@ -68,7 +68,6 @@ importScripts('semantic-embedder.js');
 importScripts('dedup-judge.js');
 importScripts('story-asks.js');
 importScripts('test-lenses.js');
-importScripts('jirashastra-connector.js');
 // Model capabilities (reasoning vs chat parameter shapes) + discovery helpers.
 importScripts('model-registry.js');
 importScripts('agent-tools.js');
@@ -96,6 +95,12 @@ importScripts('bg-connections.js');
 importScripts('bg-context.js');
 importScripts('bg-generation.js');
 importScripts('bg-agentic.js');
+importScripts('bg-agentic-evidence.js');
+importScripts('bg-agentic-checks.js');
+importScripts('bg-agentic-result.js');
+importScripts('bg-agentic-support.js');
+importScripts('bg-agentic-setup.js');
+importScripts('bg-agentic-regenerate.js');
 importScripts('bg-export.js');
 
 // Use constants from legacy config
@@ -630,21 +635,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
     securityManager.decryptApiKeyFromStorage(request.value)
       .then(value => sendResponse({ value }))
-      .catch(error => sendResponse({ error: error.message }));
-    return true;
-  }
-
-  // Plan Phase 5: push a reviewed suite to MT Test Studio through JiraShastra.
-  // The panel asks the user first; this handler only runs on that explicit click.
-  if (request.action === 'pushToJirashastra') {
-    (async () => {
-      const C = self.JiraShastraConnector;
-      const c = C.client(await C.loadSettings({}));
-      if (!c) return { error: 'JiraShastra is not set up: turn it on and add its URL in Advanced Settings → Integrations.' };
-      const d = request.data || {};
-      return C.pushSuite(c, { ticketData: d.ticketData || {}, tests: Array.isArray(d.tests) ? d.tests : [] });
-    })()
-      .then(sendResponse)
       .catch(error => sendResponse({ error: error.message }));
     return true;
   }

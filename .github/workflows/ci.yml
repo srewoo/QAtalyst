@@ -1,0 +1,77 @@
+# IMPROVEMENT_PLAN 0.5 — every push and pull request: lint, unit tests, offline
+# evals, the packaged build, and the real-Chromium extension flows.
+# The real-model eval (0.2/0.3) is manual or nightly and needs provider keys as
+# repository secrets; it never runs on a pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      real_model:
+        description: Run the real-model eval (needs provider secrets)
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 2 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run eval:all
+      - run: npm run build
+
+  browser:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:export
+
+  real-model:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.real_model)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      EVAL_PROVIDER: ${{ vars.EVAL_PROVIDER || 'openai' }}
+      EVAL_MODEL: ${{ vars.EVAL_MODEL }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # Runs on the committed public fixtures; the private corpus stays off CI.
+      - run: npm run eval:real -- --fixtures-only
+      - run: npm run eval:judge -- --latest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: real-model-eval
+          path: chrome-extension/eval/results/

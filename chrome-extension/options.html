@@ -1249,27 +1249,6 @@
         </div>
       </div>
 
-      <div class="section" data-testid="jirashastra-section">
-        <h2>🔌 JiraShastra (optional backend)</h2>
-        <p>If your team runs JiraShastra-MCP, QAtalyst can compare generated tests with the confirmed cases already in MT QA Hub (duplicates are rejected and name the existing case), and push a reviewed suite to MT Test Studio. Off by default; QAtalyst works fully without it.</p>
-        <div class="form-group">
-          <label><input type="checkbox" id="enableJirashastra" data-testid="enable-jirashastra"> Use JiraShastra</label>
-        </div>
-        <div class="form-group">
-          <label for="jirashastraUrl">JiraShastra URL:</label>
-          <input type="url" id="jirashastraUrl" placeholder="https://jirashastra.example.com or http://localhost:3003" data-testid="jirashastra-url">
-        </div>
-        <div class="form-group">
-          <label for="jirashastraApiKey">API key (MCP_API_KEY, if the server sets one):</label>
-          <input type="password" id="jirashastraApiKey" data-testid="jirashastra-api-key" autocomplete="off">
-        </div>
-        <div class="form-group">
-          <label for="jirashastraTenant">Tenant (optional):</label>
-          <input type="text" id="jirashastraTenant" data-testid="jirashastra-tenant">
-        </div>
-        <p class="help-text">Use the <strong>Test</strong> button in Code Repositories above to check the connection.</p>
-      </div>
-
       <div class="section">
         <h2>🎨 Figma Integration</h2>
         <p>Configure Figma for design analysis.</p>

@@ -12,14 +12,14 @@
  */
 (function () {
 
-const TEXT_FIELDS = ['githubEnterpriseUrl', 'gitlabBaseUrl', 'jirashastraUrl'];
+const TEXT_FIELDS = ['githubEnterpriseUrl', 'gitlabBaseUrl'];
 // Free text, not URLs.
-const PLAIN_FIELDS = ['jirashastraTenant'];
-const SECRET_FIELDS = ['githubToken', 'gitlabToken', 'jirashastraApiKey'];
+const PLAIN_FIELDS = [];
+const SECRET_FIELDS = ['githubToken', 'gitlabToken'];
 const FLAGS = ['enableCodeContext', 'enableCodeImpactAnalysis', 'enableTechniqueStep', 'rewriteInventedSpecifics', 'enableSuiteReviewer', 'enableRequirementExtraction', 'enableProviderEmbeddings',
-  'enableDedupJudge', 'enableNegativeFloor', 'enableStoryAsks', 'enableTestLenses', 'enableJirashastra'];
+  'enableDedupJudge', 'enableNegativeFloor', 'enableStoryAsks', 'enableTestLenses'];
 // Flags that are OFF unless the user turns them on.
-const DEFAULT_OFF = new Set(['enableProviderEmbeddings', 'enableJirashastra']);
+const DEFAULT_OFF = new Set(['enableProviderEmbeddings']);
 
 const $ = (id) => document.getElementById(id);
 const val = (id) => (($(id) && $(id).value) || '').trim();
@@ -37,7 +37,6 @@ function hostUrls() {
   const urls = [];
   if (val('githubToken')) urls.push(val('githubEnterpriseUrl') || 'https://api.github.com');
   if (val('gitlabToken') || val('gitlabBaseUrl')) urls.push(val('gitlabBaseUrl') || 'https://gitlab.com');
-  if ($('enableJirashastra') && $('enableJirashastra').checked && val('jirashastraUrl')) urls.push(val('jirashastraUrl'));
   return urls;
 }
 
@@ -71,7 +70,7 @@ async function load() {
 async function save() {
   if (!$('githubToken')) return;
   for (const k of TEXT_FIELDS) {
-    if (!validUrl(val(k))) { setStatus(`${{ gitlabBaseUrl: 'GitLab URL', githubEnterpriseUrl: 'GitHub Enterprise URL', jirashastraUrl: 'JiraShastra URL' }[k]} must be an https:// URL (http:// only for localhost) — these settings were not saved.`, false); return; }
+    if (!validUrl(val(k))) { setStatus(`${{ gitlabBaseUrl: 'GitLab URL', githubEnterpriseUrl: 'GitHub Enterprise URL' }[k]} must be an https:// URL — these settings were not saved.`, false); return; }
   }
   const out = {};
   for (const k of TEXT_FIELDS) out[k] = trimSlash(val(k));
@@ -106,12 +105,6 @@ async function testConnections() {
       const r = await fetch(`${base}/api/v4/user`, { headers: { 'PRIVATE-TOKEN': val('gitlabToken') } });
       results.push(r.ok ? `GitLab: connected as ${(await r.json()).username}` : `GitLab: HTTP ${r.status}`);
     } catch (e) { results.push(`GitLab: ${e.message}`); }
-  }
-  if ($('enableJirashastra') && $('enableJirashastra').checked && val('jirashastraUrl')) {
-    try {
-      const r = await fetch(`${trimSlash(val('jirashastraUrl'))}/health`);
-      results.push(r.ok ? `JiraShastra: connected (${(await r.json().catch(() => ({}))).status || 'ok'})` : `JiraShastra: HTTP ${r.status}`);
-    } catch (e) { results.push(`JiraShastra: ${e.message}`); }
   }
   if (!results.length) { setStatus('No token entered. Public GitHub repositories work without one (60 requests per hour).', true); return; }
   setStatus(results.join(' · '), results.every(r => /connected/.test(r)));

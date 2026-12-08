@@ -15,9 +15,15 @@
     "zip": "./build.sh",
     "eval:defects": "node chrome-extension/eval/defect-detection.js",
     "eval:compare": "node chrome-extension/eval/compare-heuristics.js",
-    "eval:all": "npm run eval && npm run eval:defects && npm run eval:compare && npm run eval:loop",
+    "eval:all": "npm run eval && npm run eval:defects && npm run eval:compare && npm run eval:loop && npm run eval:pairs",
     "eval:loop": "node chrome-extension/eval/loop-eval.js",
-    "test:export": "playwright test -c chrome-extension/e2e/export-check/playwright.config.js"
+    "test:export": "playwright test -c chrome-extension/e2e/export-check/playwright.config.js",
+    "eval:pairs": "node chrome-extension/eval/pair-eval.js",
+    "eval:real": "node chrome-extension/eval/real-model/run-real.js",
+    "eval:judge": "node chrome-extension/eval/real-model/judges.js",
+    "eval:labels": "node chrome-extension/eval/labelling/labels.js",
+    "eval:add-ticket": "node chrome-extension/eval/labelling/add-ticket.js",
+    "eval:calibrate": "node chrome-extension/eval/calibrate.js"
   },
   "repository": {
     "type": "git",

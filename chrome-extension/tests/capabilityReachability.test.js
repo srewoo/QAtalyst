@@ -17,7 +17,9 @@ const path = require('path');
 const EXT = path.resolve(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(EXT, f), 'utf8');
 
-const background = ['background.js', 'bg-connections.js', 'bg-context.js', 'bg-generation.js', 'bg-agentic.js', 'bg-export.js'].map(read).join('\n');
+// Every bg-*.js the worker imports, read from background.js so a split cannot hide a call site.
+const bgFiles = [...read('background.js').matchAll(/importScripts\('(bg-[^']+)'\)/g)].map(m => m[1]);
+const background = ['background.js', ...bgFiles].map(read).join('\n');
 const content = read('content.js');
 const agentTools = read('agent-tools.js');
 const optionsHtml = read('options.html');

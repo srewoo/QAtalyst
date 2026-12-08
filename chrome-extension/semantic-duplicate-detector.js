@@ -482,6 +482,16 @@ class SemanticDuplicateDetector {
     return /\b(super[- ]?admin(?:istrator)?s?|admin(?:istrator)?s?|owners?|viewers?|editors?|guests?|anonymous|members?|managers?|superusers?|non[- ]owners?|unauthenticated|authenticated|learners?|reps?|sellers?|coach(?:es)?|reviewers?|approvers?|authors?|moderators?|instructors?|trainers?|customers?|buyers?|team[- ]leads?|agents?|participants?|assignees?|reporters?|creators?|read[- ]only users?|external users?|internal users?)\b/gi;
   }
 
+  /** Platforms whose difference changes what code runs. */
+  static get PLATFORM_CUES() {
+    return /\b(ios|android|iphone|ipad|web|desktop|mobile web|safari|firefox|chrome|edge)\b/gi;
+  }
+
+  /** Entity states that make two otherwise-identical actions different preconditions. */
+  static get STATE_CUES() {
+    return /\b(draft|published|unpublished|archived|deleted|expired|active|inactive|pending|approved|rejected|locked|unlocked|paid|unpaid|cancelled|completed|scheduled|suspended|logged[- ]in|logged[- ]out|signed[- ]in|signed[- ]out)\b/gi;
+  }
+
   /** One name per role: "administrators" and "admin" are the same actor. */
   static canonicalActor(a) {
     let v = String(a || '').toLowerCase().replace(/\s+/g, '-');
@@ -582,6 +592,26 @@ class SemanticDuplicateDetector {
     const acB = SemanticDuplicateDetector.actorsIn(tb, b && b.title);
     if (acA.size && acB.size && ![...acA].some(r => acB.has(r))) {
       return `different actors (${[...acA].join('/')} vs ${[...acB].join('/')})`;
+    }
+
+    // 3b. Platform — the same action on iOS and on Android (or web vs mobile)
+    //     exercises different code; JiraShastra's taxonomy calls this
+    //     platform-behaviour, and it is never a duplicate.
+    const platA = SemanticDuplicateDetector.setsIn(ta, SemanticDuplicateDetector.PLATFORM_CUES);
+    const platB = SemanticDuplicateDetector.setsIn(tb, SemanticDuplicateDetector.PLATFORM_CUES);
+    if (platA.size && platB.size && ![...platA].some(p => platB.has(p))) {
+      return `different platforms (${[...platA].join('/')} vs ${[...platB].join('/')})`;
+    }
+
+    // 3c. Starting state — publishing a DRAFT and publishing an ARCHIVED item are
+    //     different preconditions with potentially different outcomes.
+    //     Read from title, preconditions and steps only: the expected result is
+    //     the END state ("is published"), which both may share.
+    const setup = (t) => [t.title, t.preconditions, ...(Array.isArray(t.steps) ? t.steps : [])].filter(Boolean).join(' ');
+    const stA = SemanticDuplicateDetector.setsIn(setup(a), SemanticDuplicateDetector.STATE_CUES);
+    const stB = SemanticDuplicateDetector.setsIn(setup(b), SemanticDuplicateDetector.STATE_CUES);
+    if (stA.size && stB.size && ![...stA].some(x => stB.has(x))) {
+      return `different starting states (${[...stA].join('/')} vs ${[...stB].join('/')})`;
     }
 
     // 4. Boundary / input partition — 100KB, 100KB−1 and 999KB are three
