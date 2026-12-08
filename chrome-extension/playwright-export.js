@@ -77,8 +77,10 @@ function renderTest(tc, sel) {
 /**
  * @returns {{ filename, source, stats: {full, partial, none} }}
  */
-function exportPlaywrightSpec(testCases, { ticketKey = 'QATALYST', summary = '', knowledgeGraph = null } = {}) {
+function exportPlaywrightSpec(testCases, { ticketKey = 'QATALYST', summary = '', knowledgeGraph = null, selectorMemory = null } = {}) {
   const sel = TS.selectorIndex(knowledgeGraph);
+  // Selectors proven by running tests in the app (app-memory.js) win over the crawl's.
+  for (const [label, s] of (selectorMemory || new Map())) if (TS.stableSelector(s)) sel.set(label, s);
   const stats = { full: 0, partial: 0, none: 0 };
   const tests = (testCases || []).map(tc => {
     stats[TS.parseTestCase(tc).automation]++;

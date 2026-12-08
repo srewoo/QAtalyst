@@ -26,13 +26,13 @@ describe('pageAction (runs inside the page)', () => {
   test('fills a field found by its label and fires input/change', () => withPage(FORM, (w) => {
     const seen = [];
     w.document.getElementById('e').addEventListener('input', () => seen.push('input'));
-    expect(pageAction({ kind: 'fill', target: 'Email', value: 'a@b.co' })).toEqual({ ok: true });
+    expect(pageAction({ kind: 'fill', target: 'Email', value: 'a@b.co' })).toEqual({ ok: true, stableSelector: '#e', viaSelector: false });
     expect(w.document.getElementById('e').value).toBe('a@b.co');
     expect(seen).toEqual(['input']);
   }));
 
   test('selects a dropdown option by its visible text, and rejects one it does not have', () => withPage(FORM, (w) => {
-    expect(pageAction({ kind: 'select', target: 'Role', value: 'Editor' })).toEqual({ ok: true });
+    expect(pageAction({ kind: 'select', target: 'Role', value: 'Editor' })).toEqual({ ok: true, stableSelector: '#r', viaSelector: false });
     expect(w.document.getElementById('r').value).toBe('ed');
     expect(pageAction({ kind: 'select', target: 'Role', value: 'Owner' }).error).toMatch(/option "Owner"/);
   }));

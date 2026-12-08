@@ -36,6 +36,8 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
   // produced with reduced context (no crawl, failed enrichment, thin/stale
   // relevance…) instead of silently presenting it as complete.
   const degradations = [];
+  // Plan 2.2: per-source state for the evidence ledger (evidence-ledger.js).
+  const evidenceState = { enrichFailures: [], historical: null, existingSuite: null, extraction: null, techniques: null, embeddings: null, jirashastra: null };
   if (!knowledgeGraph) {
     degradations.push('No crawl data for this app — tests could not be grounded against real UI and are flagged unverified. Crawl the app for higher-quality tests.');
   } else if (knowledgeGraph.stale) {
@@ -79,6 +81,7 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
       // F25: a per-source failure must be visible, not averaged away into a
       // success. "3 Confluence pages" when two 403'd is a false claim of context.
       const failures = (enrichResult.externalSources && enrichResult.externalSources.failures) || [];
+      evidenceState.enrichFailures = failures;
       for (const f of failures.slice(0, 6)) {
         degradations.push(`A linked ${f.type} source could not be read (${f.error || 'fetch failed'}) — any requirement it contains is missing from these tests.`);
       }
@@ -119,6 +122,74 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
     }
   } catch (_) {}
 
+  // ── Code-aware regression: read the PRs/MRs/commits the ticket links to ──
+  // The diff says what actually changed, so regression tests can target the real
+  // blast radius instead of guessing from ticket nouns. Its obligations join the
+  // ticket's criteria (agent-tools.js acItems), so the planner cannot stop as
+  // complete while a changed endpoint, limit or flow is untested.
+  let codeChange = null;
+  if (self.CodeChangeFetcher && settings.enableCodeContext !== false) {
+    try {
+      safeSendMessageToTab(tabId, { action: 'agentProgress', progress: { agent: 'Planner', status: 'running', step: 0, description: 'Reading linked code changes…' } });
+      codeChange = await self.CodeChangeFetcher.gatherCodeChanges(enrichedTicketData, settings, { callAI });
+      for (const g of codeChange.gaps.slice(0, 6)) {
+        degradations.push(g.source === 'code-impact'
+          ? `The linked code change was read, but turning it into user-level regression checks failed (${g.detail}) — only endpoint, limit and label changes were used.`
+          : `Linked code ${g.url} was not used (${g.detail}) — regression tests may miss what it changed.`);
+      }
+      if (codeChange.analysis) {
+        enrichedTicketData = { ...enrichedTicketData, codeChange: {
+          summaryText: codeChange.summaryText, vocabText: codeChange.vocabText,
+          obligations: codeChange.obligations, fetched: codeChange.fetched } };
+        console.log(`[Agentic] code change: ${codeChange.fetched.length} change(s), ${codeChange.analysis.files.length} file(s), ${codeChange.obligations.length} obligation(s)`);
+      }
+    } catch (e) {
+      console.warn('[Agentic] code change reading failed:', e.message);
+      degradations.push(`Linked code changes could not be read (${e.message}) — regression tests were not scoped to the diff.`);
+    }
+  }
+
+  // ── Plan 1.5: model-assisted requirement extraction ──
+  // Atomic obligations, each tied to the exact ticket text it came from; lexical
+  // items it misses are still counted (requirement-extractor.js).
+  if (self.RequirementExtractor && settings.enableRequirementExtraction !== false) {
+    const ex = await self.RequirementExtractor.extractRequirements(enrichedTicketData, callAI, settings);
+    evidenceState.extraction = { enabled: true, ran: ex.ran, count: ex.requirements.length, reason: ex.unavailableReason };
+    if (ex.ran && ex.requirements.length) {
+      enrichedTicketData = { ...enrichedTicketData, extractedRequirements: ex.requirements };
+      console.log(`[Agentic] requirements: ${ex.requirements.length} extracted, ${ex.dropped.length} dropped`);
+    } else if (!ex.ran) {
+      degradations.push(`Requirements were read by pattern only (${ex.unavailableReason}) — an obligation stated in plain prose may be missed.`);
+    }
+  }
+
+  // ── Test-design techniques (boundary, equivalence, state, decision table) ──
+  // One cheap call. Its obligations are kept only where the ticket or the diff
+  // states the values, so it widens coverage without adding invented scope.
+  if (self.TechniqueIdentification) {
+    let enabled = true;
+    try { enabled = (await chrome.storage.sync.get('enableTechniqueStep')).enableTechniqueStep !== false; } catch (_) {}
+    if (enabled) {
+      const te = await self.TechniqueIdentification.identifyTechniques(enrichedTicketData, callAI, settings);
+      evidenceState.techniques = { enabled: true, ran: te.ran, count: te.techniques.length, reason: te.unavailableReason };
+      if (te.ran && (te.promptText || te.obligations.length)) {
+        enrichedTicketData = { ...enrichedTicketData, techniques: { promptText: te.promptText, obligations: te.obligations } };
+        console.log(`[Agentic] techniques: ${te.techniques.map(t => t.name).join(', ') || 'none'}; ${te.obligations.length} obligation(s)`);
+      } else if (!te.ran) {
+        console.warn('[Agentic] technique step skipped:', te.unavailableReason);
+      }
+    }
+  }
+
+  // ── Plan 3.6: lifecycle / failure-recovery lenses, switched on by evidence ──
+  if (self.TestLenses && settings.enableTestLenses !== false) {
+    const lenses = self.TestLenses.detectLenses(enrichedTicketData, knowledgeGraph);
+    if (lenses.length) {
+      enrichedTicketData = { ...enrichedTicketData, lenses };
+      console.log(`[Agentic] lenses: ${lenses.map(l => `${l.name} (${l.why})`).join('; ')}`);
+    }
+  }
+
   // ── F14: optionally dedupe against the existing TestRail suite ──
   // When enabled + TestRail configured, pull existing case titles so the gate
   // rejects generated tests that merely duplicate what the team already has.
@@ -132,6 +203,7 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
         const cases = Array.isArray(res) ? res : (res && res.cases) || [];
         const ok = Array.isArray(res) ? true : !!(res && res.ok);
         existingTests = cases;
+        evidenceState.existingSuite = { enabled: true, configured: true, count: cases.length, ok, error: ok ? null : (res && res.error) };
         console.log(`[Agentic] dedupe vs existing suite: loaded ${existingTests.length} TestRail case(s)`);
         // F14: a failed import must never read as "the team has no tests".
         // Uniqueness was only checked within this run — say so.
@@ -141,10 +213,33 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
       }
     } catch (e) {
       console.warn('[Agentic] existing-suite fetch skipped:', e.message);
+      evidenceState.existingSuite = { enabled: true, configured: true, count: 0, ok: false, error: e.message };
       degradations.push(`The existing TestRail suite could not be loaded (${e.message}) — uniqueness was checked only within this run.`);
     }
   } else if (settings.dedupeAgainstExistingSuite) {
+    evidenceState.existingSuite = { enabled: true, configured: false, count: 0, ok: false };
     degradations.push('Deduplication against the existing suite is enabled but TestRail is not configured — uniqueness was checked only within this run.');
+  }
+
+  // ── Plan Phase 5: optional JiraShastra — existing MT QA Hub coverage ──
+  // Confirmed cases the team already has join the existing suite, so the gate
+  // rejects a generated test that duplicates one and names the case.
+  if (self.JiraShastraConnector) {
+    const jsSettings = await self.JiraShastraConnector.loadSettings({});
+    const jsClient = self.JiraShastraConnector.client(jsSettings);
+    if (jsClient) {
+      try {
+        const cov = await self.JiraShastraConnector.fetchExistingCoverage(jsClient, enrichedTicketData);
+        existingTests = existingTests.concat(cov.cases);
+        evidenceState.jirashastra = { enabled: true, ok: cov.ok, count: cov.cases.length, reason: cov.reason };
+        if (!cov.ok) degradations.push(`Existing MT QA Hub coverage could not be read from JiraShastra (${cov.reason}) — a generated test may duplicate a case your team already has.`);
+      } catch (e) {
+        evidenceState.jirashastra = { enabled: true, ok: false, count: 0, reason: e.message };
+        degradations.push(`JiraShastra could not be reached (${e.message}) — existing MT QA Hub coverage was not checked.`);
+      }
+    } else {
+      evidenceState.jirashastra = { enabled: false };
+    }
   }
 
   // ── Build the grounding + relevance + dedup gate ──
@@ -176,6 +271,15 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
   // ── Dynamic distribution from ticket shape ──
   const enabledCategories = Array.isArray(settings.enabledCategories) ? settings.enabledCategories : undefined;
   const distribution = deriveDistribution(enrichedTicketData, { enabledCategories });
+  // Plan 3.4: drop the security/accessibility quota when the ticket does not
+  // involve it (that quota is where boilerplate came from), raise it when it does.
+  if (self.StoryAsks && settings.enableStoryAsks !== false) {
+    const sa = await self.StoryAsks.classifyStoryAsks(enrichedTicketData, callAI, settings);
+    if (sa.ran) {
+      const changes = self.StoryAsks.applyAsks(distribution, sa.asks);
+      if (changes.length) console.log(`[Agentic] category mix: ${changes.join('; ')}`);
+    }
+  }
   console.log(`[Agentic] ticket shape: ${distribution.primary}; distribution:`, distribution.weights);
 
   // ── F11: Historical mining ──
@@ -185,8 +289,10 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
   // "Mining historical bugs…" progress UI (content.js:historicalMiningProgress).
   let historicalIssues = [];
   const wRegression = (distribution.weights && (distribution.weights.Regression || distribution.weights.regression)) || 0;
+  evidenceState.historical = { enabled: settings.enableHistoricalMining !== false && wRegression > 0, configured: false, count: 0, error: null };
   if (settings.enableHistoricalMining !== false && wRegression > 0) {
     const jiraSearch = makeAgenticJiraSearch(settings);
+    evidenceState.historical.configured = !!jiraSearch;
     if (jiraSearch) {
       try {
         safeSendMessageToTab(tabId, { action: 'historicalMiningProgress', progress: { phase: 'search', message: 'Mining historical bugs…' } });
@@ -194,7 +300,11 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
         if (jql) historicalIssues = await jiraSearch(jql) || [];
         safeSendMessageToTab(tabId, { action: 'historicalMiningProgress', progress: { phase: 'done', found: historicalIssues.length } });
         console.log(`[Agentic] historical mining: ${historicalIssues.length} related issue(s) via JQL`);
-      } catch (e) { console.warn('[Agentic] historical mining skipped:', e.message); }
+        evidenceState.historical.count = historicalIssues.length;
+      } catch (e) {
+        console.warn('[Agentic] historical mining skipped:', e.message);
+        evidenceState.historical.error = e.message;
+      }
     } else {
       console.log('[Agentic] historical mining enabled but Jira not configured (need base URL + email + API token)');
       degradations.push('Historical mining is enabled but Jira is not configured (base URL + email + API token) — regression tests were not grounded in past bugs.');
@@ -240,7 +350,13 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
     _abortSignal: abort.controller.signal
   };
 
+  // Plan 4.1: what running tests in this app has taught us (app-memory.js).
+  let appMemory = null;
+  const appHost = self.AppMemory && knowledgeGraph && knowledgeGraph.appUrl ? self.AppMemory.hostOf(knowledgeGraph.appUrl) : '';
+  if (appHost) appMemory = await self.AppMemory.load(chrome.storage.local, appHost);
+
   const tools = new AgentToolRegistry({
+    appMemoryPrompt: appMemory ? self.AppMemory.missingLabelsPrompt(appMemory) : '',
     callAI,
     settings: abortableSettings,
     // F23: the user's reviewed analysis/scope, so their corrections and
@@ -271,7 +387,30 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
   const coverageJudge = (settings.enableCoverageJudge !== false && self.CoverageJudge)
     ? (tests, criteria) => self.CoverageJudge.judgeCoverage(tests, criteria, enrichedTicketData, callAI, abortableSettings)
     : null;
+  // ── Plan 2.5: provider embeddings for relevance (opt-in until calibrated) ──
+  let beforeAdmit = null;
+  const embedder = self.SemanticEmbedder ? self.SemanticEmbedder.createEmbedder(settings) : null;
+  if (embedder) {
+    try {
+      const t = enrichedTicketData || {};
+      const refText = [t.summary, t.description, t.acceptanceCriteria || t.acceptance_criteria,
+        ...((t.codeChange && t.codeChange.obligations) || []).map(o => o.text)].filter(Boolean).join('\n');
+      const [reference] = await embedder.embed([refText]);
+      gate.semantic = { reference, threshold: Number(settings.semanticRelevanceThreshold) || 0.4 };
+      const textOf = (tc) => [tc.title, tc.description, tc.expected_result, ...(Array.isArray(tc.steps) ? tc.steps : [])].filter(Boolean).join(' ');
+      beforeAdmit = async (batch) => {
+        const vecs = await embedder.embed(batch.map(textOf));
+        batch.forEach((tc, i) => { tc._semVec = vecs[i]; });
+      };
+      evidenceState.embeddings = { enabled: true, ran: true, count: 1, reason: null };
+    } catch (e) {
+      degradations.push(`Provider embeddings are switched on but failed (${e.message}) — relevance used the offline word-based check only.`);
+      evidenceState.embeddings = { enabled: true, ran: false, count: 0, reason: e.message };
+    }
+  }
+
   const planner = new PlannerAgent({
+    beforeAdmit,
     callAI, settings: abortableSettings, tools, gate, coverageJudge,
     ticketData: enrichedTicketData,
     distribution,
@@ -344,6 +483,43 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
       return { error: reason };
     }
 
+    // Plan 1.4: final scope + quality review with closed drop reasons. Runs
+    // before the critic so the critic does not spend calls on dropped cases.
+    if (settings.enableSuiteReviewer !== false && self.SuiteReviewer) {
+      try {
+        const review = await self.SuiteReviewer.reviewSuite(result.testCases, enrichedTicketData, callAI, settings);
+        if (review.ran) {
+          result.testCases = review.tests;
+          result.rejected = [...(result.rejected || []), ...review.dropped.map(d => ({
+            test: d.test, stage: 'review',
+            reason: d.dropReason === 'duplicate-of' ? `duplicate of ${d.duplicateOf}${d.reason ? ` — ${d.reason}` : ''}` : `${d.dropReason}${d.reason ? ` — ${d.reason}` : ''}`
+          }))];
+          if (review.dropped.length) degradations.push(`The final review removed ${review.dropped.length} test(s) as duplicates, out of scope or boilerplate — see "removed by the quality gate".`);
+          if (review.capped) degradations.push(`${review.capped} test(s) the reviewer wanted to drop were kept (only test for an obligation, or the drop limit was reached) — they are marked for your review.`);
+          if (review.unjudged) degradations.push(`${review.unjudged} test(s) received no verdict from the final review and were kept unchecked.`);
+        } else {
+          degradations.push(`The final scope review did not run (${review.unavailableReason}) — out-of-scope or duplicate tests may remain.`);
+        }
+      } catch (e) {
+        degradations.push(`The final scope review failed (${e.message}) — out-of-scope or duplicate tests may remain.`);
+      }
+    }
+
+    // Plan 3.1: pairs the gate kept only because the heuristics could not
+    // decide. Merged only when both presentation orders agree they duplicate.
+    if (settings.enableDedupJudge !== false && self.DedupJudge && (gate.preservedDistinctions || []).length) {
+      try {
+        const dj = await self.DedupJudge.judgeDuplicates(result.testCases, gate.preservedDistinctions, callAI, settings);
+        if (dj.ran) {
+          result.testCases = dj.tests;
+          result.rejected = [...(result.rejected || []), ...dj.merged.map(m => ({ test: m.test, stage: 'duplicate',
+            reason: `same scenario as "${m.keptTitle}" (judged in both orders)${m.reason ? ` — ${m.reason}` : ''}` }))];
+          if (dj.merged.length) degradations.push(`${dj.merged.length} near-duplicate test(s) were merged after an AI check in both orders.`);
+          if (dj.failedBatches) degradations.push(`${dj.failedBatches} batch(es) of possible duplicates could not be judged — both cases of each pair were kept.`);
+        }
+      } catch (e) { console.warn('[Agentic] dedup judge skipped:', e.message); }
+    }
+
     // G2: adversarial assertion critic — flag tests whose expected_result is
     // inverted / unverifiable / contradicts the ticket. The gate proves entities
     // exist but not that assertions are correct; this closes that blind spot.
@@ -380,7 +556,35 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
 
     // Deterministic backstop for the critic: status codes, exact messages and limits
     // the ticket never states (and the crawl never observed) are flagged per test.
-    if (typeof flagInventedSpecifics === 'function') {
+    // Plan 4.1: controls that were missing when tests last ran in this app.
+    if (appMemory) {
+      const flagged = self.AppMemory.flagMissingLabels(result.testCases, appMemory);
+      if (flagged) degradations.push(`${flagged} test(s) name a control that could not be found when tests last ran in this app — check it still exists.`);
+    }
+
+    // Plan 2.4: endpoints no source mentions. With a crawl the gate already
+    // rejects unobserved APIs; this covers ticket-only and design-only runs.
+    if (self.InventedEndpointFilter && (!knowledgeGraph || knowledgeGraph.source === 'design')) {
+      const f = self.InventedEndpointFilter.filterInventedEndpoints(result.testCases, {
+        ticketData: enrichedTicketData, knowledgeGraph, importedEvidence: tools.ctx.importedEvidence });
+      result.testCases = f.kept;
+      if (f.dropped.length) {
+        result.rejected = [...(result.rejected || []), ...f.dropped.map(d => ({ test: d.test, stage: 'invented_endpoint',
+          reason: `security test against ${d.endpoints.join(', ')}, which no source mentions` }))];
+        degradations.push(`${f.dropped.length} security test(s) targeted an API endpoint nothing on the ticket, code change or crawl mentions — removed.`);
+      }
+      if (f.rewritten) degradations.push(`${f.rewritten} test(s) named an API endpoint no source mentions — it was replaced with <TBD: endpoint>.`);
+    }
+
+    // Plan 1.3: by default the invented value is REPLACED with <TBD>, so it cannot
+    // be executed or exported as a requirement; the setting keeps the older
+    // flag-only behaviour for teams that prefer to edit the value themselves.
+    if (settings.rewriteInventedSpecifics !== false && typeof rewriteInventedSpecifics === 'function') {
+      const { rewritten } = rewriteInventedSpecifics(result.testCases, enrichedTicketData, knowledgeGraph);
+      if (rewritten) {
+        degradations.push(`${rewritten} test(s) asserted a status code, exact message or limit the ticket does not state — the value was replaced with <TBD>; fill it in before executing.`);
+      }
+    } else if (typeof flagInventedSpecifics === 'function') {
       const { flagged } = flagInventedSpecifics(result.testCases, enrichedTicketData, knowledgeGraph);
       if (flagged) {
         degradations.push(`${flagged} test(s) assert a status code, exact message or limit the ticket does not state — confirm or soften them before executing.`);
@@ -537,6 +741,9 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
       stopReason: result.stopReason,
       coverage: result.coverage,
       acCoverage: acCov || null,
+      // Plan 2.3: what the coverage number measured, and grounding beside it.
+      coverageLabel: (self.CoverageLabels && acCov && acCov.applicable)
+        ? self.CoverageLabels.labelCoverage(acCov, result.testCases, enrichedTicketData) : null,
       // F07: predicate-level coverage + the requirement inventory the ids refer to.
       requirementCoverage: result.coverage?.requirementCoverage || null,
       requirements: result.coverage?.requirements || null,
@@ -546,6 +753,16 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
       // §15.2: what changed since the last run of this ticket.
       requirementChanges: result.requirementChanges || null,
       degradations, // F21: reduced-context warnings for the UI to surface
+      // Plan 2.2: every evidence source and whether it was actually used.
+      evidence: self.EvidenceLedger ? self.EvidenceLedger.buildEvidenceLedger({
+        knowledgeGraph, ticketData: enrichedTicketData, fetchedExternal, codeChange,
+        ...evidenceState
+      }) : null,
+      // Code-aware regression: which changes were read and what they obligated.
+      codeChange: codeChange ? {
+        links: codeChange.links, fetched: codeChange.fetched, gaps: codeChange.gaps,
+        obligations: codeChange.obligations.map(o => ({ text: o.text, kind: o.kind, ref: o.ref, source: o.source }))
+      } : null,
       distribution: result.distribution,
       statistics: {
         total: result.testCases.length,
@@ -553,7 +770,9 @@ async function handleGenerateTestCasesAgentic(data, tabId) {
         rejectedCount: (result.rejected || []).length,
         rejectionBreakdown: rejectionBreakdown(result.rejected)
       },
-      rejected: (result.rejected || []).slice(0, 50).map(r => ({ title: r.test?.title, stage: r.stage, reason: r.reason })),
+      // Final-review removals first: they are whole tests a user saw being built.
+      rejected: [...(result.rejected || []).filter(r => r.stage === 'review'), ...(result.rejected || []).filter(r => r.stage !== 'review')]
+        .slice(0, 50).map(r => ({ title: r.test?.title, stage: r.stage, reason: r.reason })),
       // F15: surface why similar cases were kept apart, alongside why others were removed.
       preservedDistinctions: result.preservedDistinctions || []
     };
@@ -620,9 +839,10 @@ function recomputeFinalCoverage(testCases, { coverageMapper, ticketData, previou
   const cases = Array.isArray(testCases) ? testCases : [];
 
   try {
-    const acItems = typeof CoverageMapper.extractRequirementItems === 'function'
-      ? CoverageMapper.extractRequirementItems(ticketData || {})
-      : [];
+    // Same items the planner covered: ticket criteria + code-change + technique obligations.
+    const acItems = self.RequirementExtractor
+      ? self.RequirementExtractor.collectRequirementItems(ticketData || {}, CoverageMapper)
+      : (typeof CoverageMapper.extractRequirementItems === 'function' ? CoverageMapper.extractRequirementItems(ticketData || {}) : []);
     if (acItems.length) {
       out.acCoverage = CoverageMapper.mapAcceptanceCriteria(cases, acItems);
 

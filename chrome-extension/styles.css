@@ -1430,6 +1430,7 @@
   font-weight: 600;
 }
 .qatalyst-panel .tc-quality-badge.unresolved { background: #de350b; }
+.qatalyst-panel .tc-quality-badge.executed { background: #006644; margin-left: 4px; }
 .qatalyst-panel .tc-warnings { margin: 4px 0; }
 .qatalyst-panel .tc-warning {
   font-size: 11px;

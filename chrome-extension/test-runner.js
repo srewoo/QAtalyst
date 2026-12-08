@@ -36,8 +36,9 @@ async function settle(tabId, timeoutMs = 10000) {
 function pageAction(action) {
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const visible = (el) => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+  let viaSelector = false;
   const find = () => {
-    if (action.selector) { const el = document.querySelector(action.selector); if (el) return el; }
+    if (action.selector) { const el = document.querySelector(action.selector); if (el) { viaSelector = true; return el; } }
     const want = norm(action.target);
     if (action.kind === 'click') {
       const cands = [...document.querySelectorAll('button, a, [role=button], [role=tab], [role=menuitem], [role=link], input[type=submit], input[type=button], summary')].filter(visible);
@@ -55,6 +56,16 @@ function pageAction(action) {
   };
   const el = find();
   if (!el) return { ok: false, error: `could not find "${action.target}" on the page` };
+  // Plan 4.3: a stable selector for what the label found, so it can be reused.
+  const stableSelector = (() => {
+    if (el.id && /^[A-Za-z][\w-]*$/.test(el.id)) return `#${el.id}`;
+    for (const a of ['data-testid', 'data-test-id', 'data-test', 'data-qa']) {
+      const v = el.getAttribute(a);
+      if (v && !/["\\]/.test(v)) return `[${a}="${v}"]`;
+    }
+    return null;
+  })();
+  const done = { ok: true, stableSelector, viaSelector };
   if (el.disabled) return { ok: false, error: `"${action.target}" is disabled` };
   const setValue = (v) => { // React/Vue-compatible: use the native setter, then fire events
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -64,19 +75,19 @@ function pageAction(action) {
     el.dispatchEvent(new Event('change', { bubbles: true }));
   };
   switch (action.kind) {
-    case 'click': el.click(); return { ok: true };
+    case 'click': el.click(); return done;
     case 'fill':
       if (el.isContentEditable) { el.textContent = action.value; el.dispatchEvent(new Event('input', { bubbles: true })); }
       else setValue(action.value);
-      return { ok: true };
+      return done;
     case 'select': {
       const opt = [...(el.options || [])].find(o => norm(o.text) === norm(action.value));
       if (!opt) return { ok: false, error: `option "${action.value}" is not in "${action.target}"` };
-      setValue(opt.value); return { ok: true };
+      setValue(opt.value); return done;
     }
     case 'check': case 'uncheck':
       if (el.checked !== (action.kind === 'check')) el.click();
-      return { ok: true };
+      return done;
     default: return { ok: false, error: `unsupported action ${action.kind}` };
   }
 }
@@ -95,8 +106,26 @@ async function inPage(tabId, func, arg) {
 const pathRegex = (path) => new RegExp('^' + String(path).split('/').map(seg => (/^(:\w+|\{[^}]+\})$/.test(seg)
   ? '[^/]+' : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/') + '$');
 
+/**
+ * Plan 4.2: the site a run may touch — the start page's registrable domain
+ * (app.example.com and api.example.com, never another site). about:blank is the
+ * tab's own starting page.
+ */
+function originGuard(startUrl) {
+  const reg = (h) => (self.HostPermissions ? self.HostPermissions.registrableDomain(h) : h.split('.').slice(-2).join('.'));
+  let allowed = null;
+  try { allowed = reg(new URL(startUrl).hostname.toLowerCase()); } catch (_) { /* no start page */ }
+  return (url) => {
+    if (!url || url === 'about:blank') return true;
+    try {
+      const u = new URL(url);
+      return /^https?:$/.test(u.protocol) && !!allowed && reg(u.hostname.toLowerCase()) === allowed;
+    } catch (_) { return false; }
+  };
+}
+
 /** Run one test in `tabId`. `requests` is the live webRequest log for that tab. */
-async function runOne(tc, { tabId, selectors, requests, allowDestructive, startUrl: defaultStart }) {
+async function runOne(tc, { tabId, selectors, requests, allowDestructive, startUrl: defaultStart, isAllowed = () => true }) {
   const plan = TS().parseTestCase(tc);
   // A test that names no page starts on the page the user chose in the panel.
   if (!plan.startUrl && !plan.actions.some(a => a.kind === 'goto')) plan.startUrl = defaultStart || null;
@@ -107,21 +136,46 @@ async function runOne(tc, { tabId, selectors, requests, allowDestructive, startU
   }
   requests.length = 0;
   const log = [];
+  const foundLabels = [];
+  const selectorFixes = [];
+  const extra = () => ({ foundLabels, selectorFixes });
+  // Plan 4.2: refuse to navigate off the site, and stop if a click or redirect left it.
+  const offSite = async (step) => {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab && !isAllowed(tab.url)) {
+      return { id, status: 'failed', step, reason: `the test left the site under test (now on ${new URL(tab.url).host}) and was stopped`, log, ...extra() };
+    }
+    return null;
+  };
   try {
-    if (plan.startUrl) { await chrome.tabs.update(tabId, { url: plan.startUrl }); await settle(tabId); }
+    if (plan.startUrl) {
+      if (!isAllowed(plan.startUrl)) return { id, status: 'skipped', reason: `its start page ${plan.startUrl} is outside the site under test`, log };
+      await chrome.tabs.update(tabId, { url: plan.startUrl }); await settle(tabId);
+      const off = await offSite(0); if (off) return off;
+    }
     for (const [i, a] of plan.actions.entries()) {
       if (a.kind === 'manual') { log.push(`step ${i + 1} skipped (manual): ${a.text}`); continue; }
-      if (a.kind === 'goto') { await chrome.tabs.update(tabId, { url: a.url }); await settle(tabId); continue; }
+      if (a.kind === 'goto') {
+        if (!isAllowed(a.url)) return { id, status: 'failed', step: i + 1, reason: `step ${i + 1} navigates to ${a.url}, outside the site under test — not run`, log, ...extra() };
+        await chrome.tabs.update(tabId, { url: a.url }); await settle(tabId);
+        const off = await offSite(i + 1); if (off) return off;
+        continue;
+      }
       if (a.kind === 'fill' && a.value == null) { log.push(`step ${i + 1} skipped (needs test data): ${a.text}`); continue; }
       const res = await inPage(tabId, pageAction, { ...a, selector: selectors.get(String(a.target).toLowerCase()) || null });
-      if (!res || !res.ok) return { id, status: 'failed', step: i + 1, reason: (res && res.error) || 'the step could not run', log };
-      if (a.kind === 'click') await settle(tabId, 8000);
+      if (!res || !res.ok) return { id, status: 'failed', step: i + 1, reason: (res && res.error) || 'the step could not run', log, ...extra() };
+      foundLabels.push(String(a.target));
+      if (!res.viaSelector && res.stableSelector) selectorFixes.push({ label: String(a.target), selector: res.stableSelector });
+      if (a.kind === 'click') {
+        await settle(tabId, 8000);
+        const off = await offSite(i + 1); if (off) return off;
+      }
     }
     for (const as of plan.assertions) {
       if (as.kind === 'text') {
         let seen = false;
         for (let t = 0; t < 10 && !seen; t++) { seen = await inPage(tabId, pageHasText, as.value); if (!seen) await sleep(500); }
-        if (!seen) return { id, status: 'failed', reason: `"${as.value}" never appeared`, log };
+        if (!seen) return { id, status: 'failed', reason: `"${as.value}" never appeared`, log, ...extra() };
       } else if (as.kind === 'url') {
         const tab = await chrome.tabs.get(tabId);
         if (!new URL(tab.url).pathname.startsWith(as.path)) return { id, status: 'failed', reason: `expected to be on ${as.path}, was on ${new URL(tab.url).pathname}`, log };
@@ -132,9 +186,9 @@ async function runOne(tc, { tabId, selectors, requests, allowDestructive, startU
         if (as.status && hit.statusCode !== as.status) return { id, status: 'failed', reason: `${as.method} ${as.path} returned ${hit.statusCode}, expected ${as.status}`, log };
       }
     }
-    return { id, status: log.length ? 'partial' : 'passed', log };
+    return { id, status: log.length ? 'partial' : 'passed', log, ...extra() };
   } catch (e) {
-    return { id, status: 'failed', reason: e.message, log };
+    return { id, status: 'failed', reason: e.message, log, ...extra() };
   }
 }
 
@@ -142,13 +196,16 @@ async function runOne(tc, { tabId, selectors, requests, allowDestructive, startU
  * Run tests sequentially in one background tab. `onProgress(i, total, result)`.
  * @returns {Promise<{results, summary}>}
  */
-async function runTestsInApp(tests, { knowledgeGraph = null, allowDestructive = false, startUrl = null, onProgress = () => {}, isCancelled = () => false } = {}) {
+async function runTestsInApp(tests, { knowledgeGraph = null, allowDestructive = false, startUrl = null, onProgress = () => {}, isCancelled = () => false, selectorMemory = null } = {}) {
   const firstUrl = (tests || []).map(t => TS().parseTestCase(t).startUrl || (TS().parseTestCase(t).actions.find(a => a.kind === 'goto') || {}).url).find(Boolean) || startUrl;
   if (!firstUrl) throw new Error('No start page: enter the URL of the page these tests begin on.');
   if (self.HostPermissions && !(await self.HostPermissions.hasHostAccess(firstUrl, { siblings: true }))) {
     throw new Error(`QAtalyst has no access to ${new URL(firstUrl).hostname}. Crawl it from the toolbar popup (and allow site access) first.`);
   }
+  // Selectors learned on earlier runs (app-memory.js) win over the crawl's.
   const selectors = TS().selectorIndex(knowledgeGraph);
+  for (const [label, sel] of (selectorMemory || new Map())) selectors.set(label, sel);
+  const isAllowed = originGuard(firstUrl);
   const tab = await chrome.tabs.create({ url: 'about:blank', active: false });
   const requests = [];
   const listener = (d) => { if (d.tabId === tab.id) requests.push({ method: d.method, url: d.url, statusCode: d.statusCode }); };
@@ -157,7 +214,7 @@ async function runTestsInApp(tests, { knowledgeGraph = null, allowDestructive = 
   try {
     for (const [i, tc] of tests.entries()) {
       if (isCancelled()) break;
-      const r = await runOne(tc, { tabId: tab.id, selectors, requests, allowDestructive, startUrl });
+      const r = await runOne(tc, { tabId: tab.id, selectors, requests, allowDestructive, startUrl, isAllowed });
       results.push(r);
       onProgress(i + 1, tests.length, r);
     }
@@ -170,7 +227,7 @@ async function runTestsInApp(tests, { knowledgeGraph = null, allowDestructive = 
   return { results, summary };
 }
 
-const api = { runTestsInApp, runOne, pageAction, pageHasText, DESTRUCTIVE_RE };
+const api = { runTestsInApp, runOne, pageAction, pageHasText, originGuard, DESTRUCTIVE_RE };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 if (typeof self !== 'undefined') self.TestRunner = api;
 })();

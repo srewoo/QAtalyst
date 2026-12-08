@@ -101,7 +101,56 @@ function flagInventedSpecifics(tests, ticket, kg) {
   return { tests, flagged };
 }
 
-const api = { flagInventedSpecifics, unsupportedSpecifics, ticketCorpus, crawlEvidence };
+/**
+ * Plan 1.3 (ported from JiraShastra's `<TBD>` rule): rather than only warning,
+ * REPLACE each unsupported specific with a `<TBD: …>` marker, so an invented
+ * status code, message or limit can never be executed or exported as if it were
+ * a requirement. The quotes around an invented message are removed with it, so
+ * the Playwright export and "Verify in app" do not assert it either. The model's
+ * wording is kept in `_originalExpected` for the reviewer.
+ */
+function rewriteSpecifics(expected, corpus, evidence) {
+  const tbd = [];
+  let text = String(expected || '');
+  text = text.replace(STATUS_RE, (whole, code) => {
+    if (hasNumber(corpus, code) || evidence.statuses.has(code)) return whole;
+    tbd.push(`status ${code}`);
+    return whole.replace(code, '<TBD: status code>');
+  });
+  text = text.replace(QUOTED_RE, (whole, q) => {
+    const t = q.trim();
+    if (corpus.includes(t.toLowerCase()) || evidence.labels.has(norm(t))) return whole;
+    tbd.push(`the exact text "${t}"`);
+    return '<TBD: exact message>';
+  });
+  text = text.replace(LIMIT_RE, (whole, n) => {
+    if (hasNumber(corpus, n)) return whole;
+    tbd.push(`the value "${whole}"`);
+    return whole.replace(n, '<TBD>');
+  });
+  return { text, tbd };
+}
+
+/** Rewrite every test's unsupported specifics to `<TBD>` markers. */
+function rewriteInventedSpecifics(tests, ticket, kg) {
+  const corpus = ticketCorpus(ticket);
+  const evidence = crawlEvidence(kg);
+  let rewritten = 0;
+  for (const tc of tests || []) {
+    const key = tc.expected_result != null ? 'expected_result' : 'expectedResult';
+    const { text, tbd } = rewriteSpecifics(tc[key], corpus, evidence);
+    if (!tbd.length) continue;
+    rewritten++;
+    tc._originalExpected = tc[key];
+    tc[key] = text;
+    tc._inventedSpecifics = tbd;
+    tc._behaviorWarnings = [...(tc._behaviorWarnings || []),
+      `The ticket does not state ${tbd.join(', ')}, so ${tbd.length > 1 ? 'they were' : 'it was'} replaced with <TBD> — fill in the real value before executing.`];
+  }
+  return { tests, rewritten };
+}
+
+const api = { flagInventedSpecifics, rewriteInventedSpecifics, rewriteSpecifics, unsupportedSpecifics, ticketCorpus, crawlEvidence };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 if (typeof self !== 'undefined') Object.assign(self, api);
 })();

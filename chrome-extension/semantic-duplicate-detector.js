@@ -479,7 +479,35 @@ class SemanticDuplicateDetector {
 
   /** Role/actor names whose distinction changes the expected outcome. */
   static get ACTOR_CUES() {
-    return /\b(admin(?:istrator)?s?|owner|viewer|editor|guest|anonymous|member|manager|superuser|non[- ]owner|unauthenticated|authenticated)\b/gi;
+    return /\b(super[- ]?admin(?:istrator)?s?|admin(?:istrator)?s?|owners?|viewers?|editors?|guests?|anonymous|members?|managers?|superusers?|non[- ]owners?|unauthenticated|authenticated|learners?|reps?|sellers?|coach(?:es)?|reviewers?|approvers?|authors?|moderators?|instructors?|trainers?|customers?|buyers?|team[- ]leads?|agents?|participants?|assignees?|reporters?|creators?|read[- ]only users?|external users?|internal users?)\b/gi;
+  }
+
+  /** One name per role: "administrators" and "admin" are the same actor. */
+  static canonicalActor(a) {
+    let v = String(a || '').toLowerCase().replace(/\s+/g, '-');
+    v = v.replace(/^super-?admin(istrator)?s?$/, 'superadmin').replace(/^admin(istrator)?s?$/, 'admin')
+      .replace(/^coach(es)?$/, 'coach').replace(/^read-only-users?$/, 'read-only-user')
+      .replace(/^(external|internal)-users?$/, '$1-user');
+    if (/^(non-owner|team-lead|assignee|reporter|creator|agent|participant)s$/.test(v)) v = v.slice(0, -1);
+    else if (/[^s]s$/.test(v) && !/^(anonymous|unauthenticated|authenticated|superadmin|admin)$/.test(v)) v = v.slice(0, -1);
+    return v;
+  }
+
+  /**
+   * Actors named in a case: known role words, plus the persona of a
+   * "Verify that X is (not) able to …" title even when X is not a known role
+   * (ported from JiraShastra's persona guard). "user", "system" and the like name
+   * no one in particular and are ignored.
+   */
+  static actorsIn(text, title) {
+    const out = new Set([...SemanticDuplicateDetector.setsIn(text, SemanticDuplicateDetector.ACTOR_CUES)]
+      .map(a => SemanticDuplicateDetector.canonicalActor(a)));
+    const m = String(title || '').match(/\bverify that (?:an? |the )?([a-z][\w-]*(?: [a-z][\w-]*)?) (?:is|are) (?:not |un)?able to\b/i);
+    if (m) {
+      const persona = SemanticDuplicateDetector.canonicalActor(m[1]);
+      if (!/^(user|the-user|system|application|app|page|it|they|he|she|someone|anyone|logged-in-user|signed-in-user)$/.test(persona)) out.add(persona);
+    }
+    return out;
   }
 
   /** All numeric literals, with unit when one is attached (100kb ≠ 999kb). */
@@ -550,8 +578,8 @@ class SemanticDuplicateDetector {
     }
 
     // 3. Actor / role — owner ≠ non-owner, viewer ≠ admin.
-    const acA = SemanticDuplicateDetector.setsIn(ta, SemanticDuplicateDetector.ACTOR_CUES);
-    const acB = SemanticDuplicateDetector.setsIn(tb, SemanticDuplicateDetector.ACTOR_CUES);
+    const acA = SemanticDuplicateDetector.actorsIn(ta, a && a.title);
+    const acB = SemanticDuplicateDetector.actorsIn(tb, b && b.title);
     if (acA.size && acB.size && ![...acA].some(r => acB.has(r))) {
       return `different actors (${[...acA].join('/')} vs ${[...acB].join('/')})`;
     }

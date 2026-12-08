@@ -723,6 +723,8 @@ function updateKeyLink(provider) {
 const USER_URL_FIELDS = ['jiraBaseUrl', 'testrailUrl', 'zephyrSquadJiraUrl', 'xrayJiraUrl', 'qmetryApiUrl', 'ollamaBaseUrl'];
 async function requestUserHostAccess() {
   const urls = USER_URL_FIELDS.map(id => document.getElementById(id)?.value?.trim()).filter(Boolean);
+  // Repository API hosts (options-code-repos.js), so one prompt covers every site.
+  if (typeof window !== 'undefined' && window.CodeRepoSettings) urls.push(...window.CodeRepoSettings.hostUrls());
   try {
     const { granted, origins } = await HostPermissions.requestHostAccess(urls);
     if (!granted) {

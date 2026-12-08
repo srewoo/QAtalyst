@@ -272,15 +272,44 @@
         </div>`);
     }
 
+    // ── evidence ledger: every source, and whether it was actually used ──
+    const evidence = Array.isArray(data.evidence) ? data.evidence : [];
+    if (evidence.length) {
+      const icon = { used: '✅', empty: '◻️', unavailable: '⚪', errored: '❌', off: '⏸️' };
+      const missing = evidence.filter(e => e.status === 'errored' || e.status === 'unavailable').length;
+      sections.push(`
+        <div class="quality-block ${missing ? 'quality-warn' : ''}" data-testid="evidence-ledger">
+          <details${missing ? ' open' : ''}><summary><strong>📚 Evidence used${missing ? ` — ${missing} source(s) missing` : ''}</strong></summary>
+            <ul>${evidence.map(e => `<li>${icon[e.status] || '•'} <strong>${esc(e.source)}</strong>: ${esc(e.status)}${e.detail ? ` — ${esc(e.detail)}` : ''}</li>`).join('')}</ul>
+          </details>
+        </div>`);
+    }
+
+    // ── code-aware regression: which linked changes were read ──
+    const cc = data.codeChange;
+    if (cc && Array.isArray(cc.fetched) && cc.fetched.length) {
+      const obs = Array.isArray(cc.obligations) ? cc.obligations : [];
+      sections.push(`
+        <div class="quality-block" data-testid="code-change-status">
+          <h5>🧬 Regression scoped to ${cc.fetched.length} linked code change(s)</h5>
+          <ul>${cc.fetched.map(f => `<li>${esc(f.kind)} ${esc(f.title || '')} — ${Number(f.files) || 0} file(s)${f.state ? ` [${esc(f.state)}]` : ''}</li>`).join('')}</ul>
+          ${obs.length ? `<details><summary>${obs.length} obligation(s) derived from the diff</summary>
+            <ul>${obs.map(o => `<li>${esc(o.text)}${o.ref ? ` <em>(${esc(o.ref)})</em>` : ''}</li>`).join('')}</ul></details>` : ''}
+        </div>`);
+    }
+
     // ── requirement coverage: the ticket-level promise ──
     const ac = data.acCoverage || data.coverage?.acCoverage;
     if (ac && ac.applicable) {
+      const label = data.coverageLabel || null;
       const uncovered = Array.isArray(ac.uncovered) ? ac.uncovered : [];
       const contradictions = Array.isArray(ac.contradictions) ? ac.contradictions : [];
       const complete = uncovered.length === 0 && contradictions.length === 0;
       sections.push(`
         <div class="quality-block ${complete ? 'quality-ok' : 'quality-warn'}">
-          <h5>${complete ? '✅' : '⚠️'} Requirement coverage: ${ac.covered}/${ac.total} (${ac.percentage}%)</h5>
+          <h5>${complete ? '✅' : '⚠️'} Requirement coverage: ${ac.covered}/${ac.total} (${ac.percentage}%)${label ? ` <span class="quality-note">— ${esc(label.metric === 'meaning' ? 'by meaning' : 'by wording only')} · ${esc(label.basis === 'stated' ? 'stated on the ticket' : 'inferred from description')}</span>` : ''}</h5>
+          ${label ? `<p class="quality-note" data-testid="coverage-label">Requirements: ${label.sources.ticket} from the ticket${label.sources.code ? `, ${label.sources.code} from the code change` : ''}${label.sources.technique ? `, ${label.sources.technique} from test design techniques` : ''}. Grounding: ${label.grounding.verified} verified against the app${label.grounding.design ? `, ${label.grounding.design} against the design` : ''}, ${label.grounding.specification} specification-level, ${label.grounding.unverified + label.grounding.unresolved} unchecked.</p>
+          <ul class="quality-note">${label.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
           ${uncovered.length ? `<details><summary>${uncovered.length} requirement(s) not covered</summary>
             <ul>${uncovered.map(u => `<li>${esc(u.text)}</li>`).join('')}</ul></details>` : ''}
           ${contradictions.length ? `<details open><summary>🚨 ${contradictions.length} requirement(s) CONTRADICTED by a generated test</summary>

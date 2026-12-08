@@ -41,13 +41,17 @@ The category mix (positive, negative, edge, regression, integration, security, a
 | Generation | Requirement analysis → test scope → test cases, streamed live with a stop button; 20–100 tests per ticket |
 | Epics | Select stories under an epic. Each story is loaded and generated exactly as it would be on its own (full issue, acceptance-criteria field, attachments, web links, crawl context matched to the story, full test budget), then the suite is consolidated across stories and cross-story workflows are proposed. Cost is about one single-story run per story |
 | Every ticket type | Obligations come from the acceptance criteria when present; otherwise **bugs** must show the expected result after the reproduction steps and that the actual result no longer happens, **tasks / spikes** use their requirement sentences, and **sub-tasks** inherit the parent story's criteria they touch. Parent stories and epics are passed as background context |
+| Code-aware regression | When the ticket links a GitHub PR, GitLab MR, commit or compare view (description, comments, web links or Jira development panel), the diff is read: changed endpoints, limits, renamed labels and the user flows the changed code serves become required regression and boundary tests. Generation is not complete while one is uncovered |
+| Test design techniques | Boundary values, equivalence classes, state transitions, decision tables and pairwise parameters are identified first; boundaries and transitions become required tests only when the ticket or diff states the values |
+| Final review | An AI reviewer keeps, revises or drops each test; a drop names its reason (duplicate, out of scope, boilerplate), at most 20% of a suite, never the only test for a requirement. Undecided near-duplicates are judged in both orders before merging |
+| Honest output | Invented status codes, messages, limits and endpoints become `<TBD>`; every run lists which evidence sources were used, empty or failed; coverage says whether it was judged by meaning and whether criteria were stated or inferred |
 | Review | Accept/reject tests with a reason; decisions are remembered and steer regeneration |
 | Quality | Per-test grounding status (`verified` / `design` / `specification` / `unverified`), strict grounding, meaning-based acceptance-criteria coverage, contradiction, behaviour and invented-specifics warnings, context-quality assessment |
-| Verification | **Export Playwright** — a runnable spec using the crawl's stable selectors; **Verify in app** — replays the tests in a background tab with your session and reports passed / failed (with the failing step) / partial / not automatable |
+| Verification | Results of **Verify in app** are stamped on each test (passed tests are graded `executed`); controls it could not find and selectors it found are remembered per app and used by the next generation and export. **Export Playwright** — a runnable spec using the crawl's stable selectors; **Verify in app** — replays the tests in a background tab with your session and reports passed / failed (with the failing step) / partial / not automatable |
 | No crawl yet | Tests are grounded against the linked Figma design's screens, buttons and fields, and labelled `design` |
 | Providers | OpenAI, Anthropic Claude, Google Gemini, AWS Bedrock, Ollama (local); model list fetched live from the provider |
 | Sources | Confluence, Figma, Google Docs, Jira attachments, past Jira bugs |
-| Export | Jira comment, CSV, clipboard, TestRail, Zephyr Scale, Zephyr Squad, Xray, Qmetry; optional de-dup against an existing TestRail suite |
+| Export | Jira comment, CSV, clipboard, TestRail, Zephyr Scale, Zephyr Squad, Xray, Qmetry; optional de-dup against an existing TestRail suite. Optional JiraShastra connector: de-dup against MT QA Hub and push to MT Test Studio |
 
 ## Quick start
 
@@ -64,7 +68,7 @@ The category mix (positive, negative, edge, regression, integration, security, a
 | API Settings | Provider, model, key, temperature, max tokens, streaming, agentic engine on/off |
 | Test Case Settings | Test budget, coverage target, category weights, historical mining, existing-suite de-dup |
 | Crawler Settings | Depth, page limits, blacklists, authenticated crawling, parameterised-URL detection |
-| Integrations | TestRail, Zephyr, Xray, Qmetry, Figma, Google; custom field mapping; connection tests |
+| Integrations | TestRail, Zephyr, Xray, Qmetry, Figma, Google, GitHub / GitHub Enterprise / GitLab (code-aware regression); custom field mapping; connection tests |
 | Help & Docs | In-product guide |
 
 Gate tuning (`dedupThreshold`, `relevanceThreshold`) is derived per run from crawl richness and ticket length unless set explicitly. All settings and their consumers are declared in [`chrome-extension/settings-schema.js`](chrome-extension/settings-schema.js); see also [`chrome-extension/CONFIG.md`](chrome-extension/CONFIG.md).
@@ -76,7 +80,9 @@ At install, QAtalyst gets access only to the fixed services it talks to: Jira Cl
 Everything user-specific is an **optional** permission requested per site, at the moment you use it:
 
 - **The app under test** — when you start a crawl. Access is requested for the whole site (`*.example.com`) so API calls to sibling subdomains are captured.
-- **Self-hosted or per-tenant services** (a self-hosted Jira, TestRail, Xray/Zephyr Squad on your Jira, Qmetry, a remote Ollama) — when you click *Save* or *Test connection* in Advanced Settings.
+- **Self-hosted or per-tenant services** (a self-hosted Jira, TestRail, Xray/Zephyr Squad on your Jira, Qmetry, a remote Ollama, GitHub / GitLab APIs) — when you click *Save* or *Test connection* in Advanced Settings.
+
+GitHub and GitLab tokens are sent only to the host they were configured for. A link in a ticket to any other host is read without credentials, so a URL planted in a ticket cannot collect a token.
 
 Granted sites can be reviewed and removed at `chrome://extensions` → QAtalyst → *Details* → *Site access*. Implementation: [`chrome-extension/host-permissions.js`](chrome-extension/host-permissions.js).
 
@@ -123,6 +129,12 @@ chrome-extension/
   assertion-specifics.js   flags invented status codes / messages / limits
   coverage-judge.js        meaning-based acceptance-criteria coverage
   figma-design-kg.js       knowledge graph from a Figma design (no-crawl grounding)
+  code-links.js            GitHub/GitLab change links in a ticket
+  code-change-fetcher.js   reads linked diffs (and Jira web links / dev panel); token-per-host rule
+  code-diff-analysis.js    changed endpoints, functions, labels, limits → regression obligations
+  code-impact.js           LLM translation of changed code into user-level regression obligations
+  technique-identification.js  test design techniques pre-step
+  options-code-repos.js    repository settings in Advanced Settings
   test-steps.js            step parser shared by the exporter and the runner
   playwright-export.js     generated suite → Playwright spec
   test-runner.js           "Verify in app"
