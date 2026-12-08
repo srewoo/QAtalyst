@@ -64,6 +64,7 @@
         "epic-mode.js",
         "test-steps.js",
         "playwright-export.js",
+        "app-memory.js",
         "content-ticket.js",
         "content-crawler.js",
         "content.js"

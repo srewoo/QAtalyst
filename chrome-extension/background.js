@@ -7,6 +7,7 @@ importScripts('config-loader.js');
 
 // Import configuration and utilities
 importScripts('config.js');
+importScripts('prompt-safety.js');
 importScripts('logger.js');
 importScripts('security.js');
 importScripts('host-permissions.js');
@@ -47,11 +48,27 @@ importScripts('assertion-specifics.js');
 importScripts('coverage-judge.js');
 importScripts('test-steps.js');
 importScripts('test-runner.js');
+importScripts('app-memory.js');
 importScripts('export-ledger.js');
 importScripts('readiness.js');
 importScripts('review-memory.js');
 importScripts('settings-schema.js');
 importScripts('contract-import.js');
+importScripts('code-links.js');
+importScripts('code-diff-analysis.js');
+importScripts('code-impact.js');
+importScripts('code-change-fetcher.js');
+importScripts('technique-identification.js');
+importScripts('suite-reviewer.js');
+importScripts('requirement-extractor.js');
+importScripts('evidence-ledger.js');
+importScripts('coverage-labels.js');
+importScripts('invented-endpoint-filter.js');
+importScripts('semantic-embedder.js');
+importScripts('dedup-judge.js');
+importScripts('story-asks.js');
+importScripts('test-lenses.js');
+importScripts('jirashastra-connector.js');
 // Model capabilities (reasoning vs chat parameter shapes) + discovery helpers.
 importScripts('model-registry.js');
 importScripts('agent-tools.js');
@@ -617,16 +634,44 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
+  // Plan Phase 5: push a reviewed suite to MT Test Studio through JiraShastra.
+  // The panel asks the user first; this handler only runs on that explicit click.
+  if (request.action === 'pushToJirashastra') {
+    (async () => {
+      const C = self.JiraShastraConnector;
+      const c = C.client(await C.loadSettings({}));
+      if (!c) return { error: 'JiraShastra is not set up: turn it on and add its URL in Advanced Settings → Integrations.' };
+      const d = request.data || {};
+      return C.pushSuite(c, { ticketData: d.ticketData || {}, tests: Array.isArray(d.tests) ? d.tests : [] });
+    })()
+      .then(sendResponse)
+      .catch(error => sendResponse({ error: error.message }));
+    return true;
+  }
+
   // "Verify in app": replay generated tests in a background tab (test-runner.js).
   if (request.action === 'runTestsInApp') {
     const tabId = sender && sender.tab && sender.tab.id;
     const d = request.data || {};
-    self.TestRunner.runTestsInApp(d.tests || [], {
-      knowledgeGraph: d.knowledgeGraph || null,
-      allowDestructive: d.allowDestructive === true,
-      startUrl: typeof d.startUrl === 'string' && /^https?:\/\//.test(d.startUrl) ? d.startUrl : null,
-      onProgress: (done, total, result) => safeSendMessageToTab(tabId, { action: 'runTestsProgress', done, total, result })
-    })
+    const startUrl = typeof d.startUrl === 'string' && /^https?:\/\//.test(d.startUrl) ? d.startUrl : null;
+    // Plan 4.1/4.3: what earlier runs learned about this app, and what this run adds.
+    const host = self.AppMemory && startUrl ? self.AppMemory.hostOf(startUrl) : '';
+    (async () => {
+      const memory = host ? await self.AppMemory.load(chrome.storage.local, host) : null;
+      const out = await self.TestRunner.runTestsInApp(d.tests || [], {
+        knowledgeGraph: d.knowledgeGraph || null,
+        allowDestructive: d.allowDestructive === true,
+        startUrl,
+        selectorMemory: memory ? self.AppMemory.selectorMap(memory) : null,
+        onProgress: (done, total, result) => safeSendMessageToTab(tabId, { action: 'runTestsProgress', done, total, result })
+      });
+      if (host) {
+        const next = self.AppMemory.mergeRun(memory, out.results);
+        await self.AppMemory.save(chrome.storage.local, host, next);
+        out.memory = { host, missingLabels: Object.keys(next.missingLabels).length, selectors: Object.keys(next.selectors).length };
+      }
+      return out;
+    })()
       .then(sendResponse)
       .catch(error => sendResponse({ error: error.message }));
     return true;

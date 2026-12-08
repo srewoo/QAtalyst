@@ -656,6 +656,47 @@
         </div>
         <p class="help-text">On (recommended): such tests are rejected and the AI rewrites them using real labels. Off: they are kept and marked "Review", which helps when your crawl is known to be incomplete.</p>
         <div class="checkbox-group">
+          <input type="checkbox" id="enableDedupJudge" data-testid="enableDedupJudge" checked>
+          <label for="enableDedupJudge">Ask the AI about near-duplicates the rules cannot decide (merged only when it agrees in both orders)</label>
+        </div>
+        <div class="checkbox-group">
+          <input type="checkbox" id="enableNegativeFloor" data-testid="enableNegativeFloor" checked>
+          <label for="enableNegativeFloor">Give every requirement that states a rule a test for the rule being broken</label>
+        </div>
+        <div class="checkbox-group">
+          <input type="checkbox" id="enableStoryAsks" data-testid="enableStoryAsks" checked>
+          <label for="enableStoryAsks">Only write security and accessibility tests when the ticket involves them</label>
+        </div>
+        <div class="checkbox-group">
+          <input type="checkbox" id="enableTestLenses" data-testid="enableTestLenses" checked>
+          <label for="enableTestLenses">Add lifecycle and failure-recovery tests when the ticket involves states or async operations</label>
+        </div>
+        <div class="checkbox-group">
+          <input type="checkbox" id="enableProviderEmbeddings" data-testid="enable-provider-embeddings">
+          <label for="enableProviderEmbeddings">Experimental: use your provider's embeddings to keep relevant tests worded differently from the ticket (OpenAI, Gemini, Ollama)</label>
+        </div>
+        <p class="help-text">Off by default until its threshold is calibrated. It can only keep a test the word-based check narrowly rejected; it never removes one.</p>
+        <div class="checkbox-group">
+          <input type="checkbox" id="enableRequirementExtraction" data-testid="enable-requirement-extraction" checked>
+          <label for="enableRequirementExtraction">Read requirements with AI as well as by pattern</label>
+        </div>
+        <p class="help-text">One AI call per run. Each requirement must quote the ticket text it came from; anything the ticket does not say is discarded.</p>
+        <div class="checkbox-group">
+          <input type="checkbox" id="enableSuiteReviewer" data-testid="enable-suite-reviewer" checked>
+          <label for="enableSuiteReviewer">Final review: remove duplicates, out-of-scope and boilerplate tests</label>
+        </div>
+        <p class="help-text">About one AI call per 15 tests. A removed test always names its reason; at most 20% of a suite can be removed, and the only test for a requirement is never removed as out of scope.</p>
+        <div class="checkbox-group">
+          <input type="checkbox" id="rewriteInventedSpecifics" data-testid="rewrite-invented-specifics" checked>
+          <label for="rewriteInventedSpecifics">Replace status codes, messages and limits the ticket never states with &lt;TBD&gt;</label>
+        </div>
+        <p class="help-text">On (recommended): an invented value cannot be executed or exported as a requirement. Off: the test keeps the value and is only flagged.</p>
+        <div class="checkbox-group">
+          <input type="checkbox" id="enableTechniqueStep" data-testid="enable-technique-step" checked>
+          <label for="enableTechniqueStep">Apply test design techniques (boundary values, equivalence classes, state transitions, decision tables)</label>
+        </div>
+        <p class="help-text">One extra AI call per run. Boundaries and transitions become required tests only when the ticket or its linked code states the values.</p>
+        <div class="checkbox-group">
           <input type="checkbox" id="enableCoverageJudge" data-testid="enable-coverage-judge" checked>
           <label for="enableCoverageJudge">Check acceptance-criteria coverage by meaning, not just wording</label>
         </div>
@@ -1175,6 +1216,58 @@
       <div class="section">
         <h2>📄 Confluence Integration</h2>
         <p>Confluence runs on the same Atlassian instance as Jira and shares the same API token, so there's nothing to configure separately here — QAtalyst automatically reuses your <strong>Jira Base URL, Email, and API token</strong> (set in the Historical Test Case Mining section above) to read linked Confluence pages.</p>
+      </div>
+
+      <div class="section" data-testid="code-repos-section">
+        <h2>🧬 Code Repositories (regression from linked changes)</h2>
+        <p>When a ticket links a GitHub pull request, GitLab merge request, commit or compare view (in its description, comments, web links or development panel), QAtalyst reads the diff and writes regression tests for what actually changed: endpoints, limits, renamed labels and the flows that use changed code. Tokens are only ever sent to the host configured here. Public GitHub repositories work without a token.</p>
+        <div class="form-group">
+          <label><input type="checkbox" id="enableCodeContext" data-testid="enable-code-context" checked> Read code changes linked from the ticket</label>
+        </div>
+        <div class="form-group">
+          <label><input type="checkbox" id="enableCodeImpactAnalysis" data-testid="enable-code-impact" checked> Translate changed code into user-level regression checks (one extra model call per run)</label>
+        </div>
+        <div class="form-group">
+          <label for="githubToken">GitHub token (read-only, repo contents and pull requests):</label>
+          <input type="password" id="githubToken" placeholder="ghp_… or fine-grained token" data-testid="github-token" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="githubEnterpriseUrl">GitHub Enterprise URL (leave empty for github.com):</label>
+          <input type="url" id="githubEnterpriseUrl" placeholder="https://github.example.com" data-testid="github-enterprise-url">
+        </div>
+        <div class="form-group">
+          <label for="gitlabBaseUrl">GitLab URL:</label>
+          <input type="url" id="gitlabBaseUrl" placeholder="https://gitlab.com" data-testid="gitlab-base-url">
+        </div>
+        <div class="form-group">
+          <label for="gitlabToken">GitLab token (read_api scope):</label>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <input type="password" id="gitlabToken" placeholder="glpat-…" data-testid="gitlab-token" autocomplete="off" style="flex-grow: 1;">
+            <button type="button" class="btn secondary" id="testCodeRepos" data-testid="test-code-repos">Test</button>
+          </div>
+          <span id="codeRepoStatus" style="font-size: 12px; margin-top: 5px; display: block;" role="status"></span>
+        </div>
+      </div>
+
+      <div class="section" data-testid="jirashastra-section">
+        <h2>🔌 JiraShastra (optional backend)</h2>
+        <p>If your team runs JiraShastra-MCP, QAtalyst can compare generated tests with the confirmed cases already in MT QA Hub (duplicates are rejected and name the existing case), and push a reviewed suite to MT Test Studio. Off by default; QAtalyst works fully without it.</p>
+        <div class="form-group">
+          <label><input type="checkbox" id="enableJirashastra" data-testid="enable-jirashastra"> Use JiraShastra</label>
+        </div>
+        <div class="form-group">
+          <label for="jirashastraUrl">JiraShastra URL:</label>
+          <input type="url" id="jirashastraUrl" placeholder="https://jirashastra.example.com or http://localhost:3003" data-testid="jirashastra-url">
+        </div>
+        <div class="form-group">
+          <label for="jirashastraApiKey">API key (MCP_API_KEY, if the server sets one):</label>
+          <input type="password" id="jirashastraApiKey" data-testid="jirashastra-api-key" autocomplete="off">
+        </div>
+        <div class="form-group">
+          <label for="jirashastraTenant">Tenant (optional):</label>
+          <input type="text" id="jirashastraTenant" data-testid="jirashastra-tenant">
+        </div>
+        <p class="help-text">Use the <strong>Test</strong> button in Code Repositories above to check the connection.</p>
       </div>
 
       <div class="section">
@@ -2091,5 +2184,6 @@
   <script src="integrations-testmgmt.js"></script>
   <script src="model-registry.js"></script>
   <script src="options.js"></script>
+  <script src="options-code-repos.js"></script>
 </body>
 </html>

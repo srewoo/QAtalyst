@@ -15,7 +15,8 @@
 
 // Every setting written through encryptApiKeyForStorage (options.js).
 const SECRET_KEYS = ['apiKey', 'jiraApiToken', 'confluenceToken', 'figmaToken', 'googleApiKey', 'googleClientSecret',
-  'googleAccessToken', 'googleRefreshToken', 'testrailApiKey', 'bedrockSecretKey', 'bedrockSessionToken'];
+  'googleAccessToken', 'googleRefreshToken', 'testrailApiKey', 'bedrockSecretKey', 'bedrockSessionToken',
+  'githubToken', 'gitlabToken', 'jirashastraApiKey'];
 const CHECK_PLAINTEXT = 'qatalyst-passphrase-check-v1';
 const MIN_LENGTH = 8;
 

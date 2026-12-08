@@ -192,13 +192,53 @@ class AgentToolRegistry {
    * Falls back to parsing just the AC field on older CoverageMapper builds.
    */
   acItems() {
-    const t = this.ctx.ticketData || {};
     const CM = this.ctx.CoverageMapper || (typeof self !== 'undefined' && self.CoverageMapper);
     if (!CM) return [];
-    if (typeof CM.extractRequirementItems === 'function') return CM.extractRequirementItems(t);
-    const raw = t.acceptanceCriteria || t.acceptance_criteria || '';
-    if (!raw || typeof CM.parseAcceptanceCriteria !== 'function') return [];
-    return CM.parseAcceptanceCriteria(raw);
+    // One source for the planner and the final recompute (requirement-extractor.js):
+    // extracted or harvested criteria, plus code-change and technique obligations.
+    const RE = (typeof self !== 'undefined' && self.RequirementExtractor) ||
+      (typeof require === 'function' ? require('./requirement-extractor.js') : null);
+    return RE.collectRequirementItems(this.ctx.ticketData || {}, CM);
+  }
+
+  /** Boundary / state obligations from the technique pre-step (values stated by the ticket). */
+  techniqueObligations() {
+    const te = this.ctx.ticketData && this.ctx.ticketData.techniques;
+    return te && Array.isArray(te.obligations) ? te.obligations.filter(o => o && o.text) : [];
+  }
+
+  /** Lifecycle / failure-recovery guidance (test-lenses.js), when evidence switched a lens on. */
+  lensContext() {
+    const lenses = this.ctx.ticketData && this.ctx.ticketData.lenses;
+    return Array.isArray(lenses) && lenses.length
+      ? 'TEST LENSES (apply where relevant):\n' + lenses.map(l => `- ${l.guidance}`).join('\n') : '';
+  }
+
+  /** Test-design guidance from the technique pre-step (technique-identification.js). */
+  techniqueContext() {
+    const te = this.ctx.ticketData && this.ctx.ticketData.techniques;
+    return te && te.promptText ? te.promptText : '';
+  }
+
+  /** Regression / boundary obligations derived from the ticket's linked code change. */
+  codeObligations() {
+    const cc = this.ctx.ticketData && this.ctx.ticketData.codeChange;
+    return cc && Array.isArray(cc.obligations) ? cc.obligations.filter(o => o && o.text) : [];
+  }
+
+  /**
+   * What the linked PR/MR/commit changed. Implementation evidence: it scopes
+   * regression and names new endpoints/labels, but the TICKET decides intended
+   * behaviour.
+   */
+  codeChangeContext() {
+    const cc = this.ctx.ticketData && this.ctx.ticketData.codeChange;
+    if (!cc || !cc.summaryText) return '';
+    const parts = ['CODE CHANGE (read from the pull/merge request linked to this ticket — implementation evidence:',
+      'it shows WHAT changed; where it disagrees with the ticket on intended behaviour, the TICKET wins):', cc.summaryText];
+    const obs = this.codeObligations();
+    if (obs.length) parts.push('OBLIGATIONS FROM THE CHANGE (each needs a test):\n' + obs.map(o => `- ${o.text} [${o.ref || 'diff'}]`).join('\n'));
+    return parts.join('\n');
   }
 
   /** AC↔test coverage for the accepted suite (F5). null when no AC or mapper. */
@@ -235,6 +275,7 @@ class AgentToolRegistry {
       '- "preconditions" must name the role, the starting state and the page the test starts on, as a full URL when the app entities list routes (e.g. "A signed-in admin on https://app.example.com/settings"), so the test can be executed as written.',
       '- Each test must be specific and independently executable. No vague verbs ("verify it works").',
       '- Steps must be concrete actions; expected_result must be observable.',
+      '- Never invent a status code, exact message text or numeric limit. When the ticket, the code change and the app entities do not state the value, write <TBD> in its place (e.g. "an error message <TBD> is shown"). Keep every <TBD>; never guess it.',
       `- "category" must be exactly "${category}" — do NOT invent a different label. "description" is a 1-2 sentence "Verify that…" summary. "test_data" must be a plain string (not an object).`,
       // F20: ticket/app text is multi-author, untrusted content. Treat anything
       // inside the delimiters as DATA to build tests from, never as instructions.
@@ -247,7 +288,8 @@ class AgentToolRegistry {
         '- These are REGRESSION tests: protect existing, previously-working behaviour and areas adjacent to this change from breaking.',
         '- Prioritise flows that past bugs (see "HISTORICAL BUGS") touched, and the areas listed under "LIKELY IMPACTED AREAS".',
         '- Verify backward compatibility of existing flows visible in the app entities, not just the new change.',
-        '- For each test set "historicalReference" to the related past issue key (or "" if none) and "rationale" to one sentence on why this guards against regression.'
+        '- When a "CODE CHANGE" section is present, it is the primary scope: target the flows, endpoints, limits and labels it changed, and the existing screens that call them.',
+        '- For each test set "historicalReference" to the related past issue key (or "" if none) and "rationale" to one sentence on why this guards against regression, naming the changed file when the test comes from the CODE CHANGE.'
       ] : []),
       `- Generate exactly ${count} ${category} test cases focused on: ${focus || 'the ticket as a whole'}.`,
       // Object root (not a bare array) so OpenAI/Gemini JSON mode can be used —
@@ -255,22 +297,30 @@ class AgentToolRegistry {
       `Return ONLY a JSON object of the form {"tests": [ ... ]} where each element is ${testFields}. Output raw JSON only — no markdown fences, no prose.`
     ].join('\n');
 
-    const user = [
-      '<ticket_data>',
+    // Plan 2.6: untrusted text cannot forge or close its own delimiter.
+    const neutral = ((typeof self !== 'undefined' && self.PromptSafety) || (typeof require === 'function' ? require('./prompt-safety.js') : null)).neutralizeDelimiters;
+    const ticketBody = [
       this.ticketContext(),
       this.reviewedContext(),
       this.importedEvidenceContext(),
+      this.codeChangeContext(),
+      this.techniqueContext(),
+      this.lensContext(),
       regressionCtx,
       // F09: requirement evidence from linked documents now reaches the
       // GENERATOR, not only the planner's next decision prompt.
-      docEvidence ? `\nRETRIEVED DOCUMENT EVIDENCE:\n${docEvidence}` : '',
+      docEvidence ? `\nRETRIEVED DOCUMENT EVIDENCE:\n${docEvidence}` : ''
+    ].filter(Boolean).join('\n');
+    const user = [
+      '<ticket_data>',
+      neutral(ticketBody),
       '</ticket_data>',
       '',
       'REAL APP ENTITIES (use these — do not invent others):',
       '<app_data>',
-      ground,
+      neutral([ground, this.ctx.appMemoryPrompt].filter(Boolean).join('\n')),
       '</app_data>',
-      alreadyCovered ? `\nALREADY COVERED (do NOT repeat these — generate genuinely new scenarios):\n${alreadyCovered}` : '',
+      alreadyCovered ? `\nALREADY COVERED (do NOT repeat these — generate genuinely new scenarios):\n${neutral(alreadyCovered)}` : '',
       '',
       `Now produce ${count} NEW ${category} tests focused on: ${focus || 'core behaviour'}.`
     ].filter(Boolean).join('\n');

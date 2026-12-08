@@ -120,8 +120,11 @@ class GroundedVerifier {
   static buildRequirementVocab(ticketData) {
     const vocab = new Set();
     if (!ticketData) return vocab;
+    // Labels and endpoints the linked code change introduces are requirement-
+    // backed too: a test for them is specification-level, not invented.
     const text = [ticketData.summary, ticketData.title, ticketData.description,
-      ticketData.acceptanceCriteria, ticketData.acceptance_criteria]
+      ticketData.acceptanceCriteria, ticketData.acceptance_criteria,
+      ticketData.codeChange && ticketData.codeChange.vocabText]
       .filter(Boolean).join('\n');
     if (!text) return vocab;
 

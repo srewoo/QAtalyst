@@ -124,7 +124,10 @@ describe('PlannerAgent with a coverage judge', () => {
       calls++;
       return { ran: true, verdicts: new Map(criteria.map((_, i) => [i, { verdict: 'uncovered', tests: [] }])) };
     };
-    await build(judge).run();
-    expect(calls).toBeLessThanOrEqual(2);
+    const planner = build(judge);
+    await planner.run();
+    // Bounded by maxJudgeRuns (3 since plan 3.5), however often the judge disagrees.
+    expect(calls).toBeLessThanOrEqual(planner.maxJudgeRuns);
+    expect(planner.maxJudgeRuns).toBe(3);
   });
 });

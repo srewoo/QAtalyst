@@ -182,7 +182,13 @@ class AcceptanceGate {
         // F10: record the BASIS for keeping it, not just the score, so a reviewer
         // can see whether a case covers the ticket or merely exists in the app.
         test._relevanceBasis = this.classifyRelevance(test);
-        if (rel < this.relevanceThreshold) {
+        const rescued = rel < this.relevanceThreshold ? this.semanticRescue(test, rel) : null;
+        if (rescued !== null) {
+          // Plan 2.5: worded differently but about the same thing, per the provider's embedding.
+          test._semanticRelevance = round3(rescued);
+          test._relevanceBasis = 'semantic';
+        } else if (rel < this.relevanceThreshold) {
+          delete test._semVec;
           const why = test._relevanceBasis === 'app_only'
             ? 'describes a real app feature unrelated to this ticket'
             : 'off-topic';
@@ -190,6 +196,8 @@ class AcceptanceGate {
           continue;
         }
       }
+
+      delete test._semVec; // used only for the relevance decision above
 
       // ── 3. DEDUP (vs accepted + this batch + existing suite) ──
       const dup = this.findDuplicate(test, this.accepted.concat(newlyAccepted, this.existingSuite));
@@ -223,7 +231,11 @@ class AcceptanceGate {
     // how the panel came to say "none of the tests could be matched" while
     // displaying eight tests that had matched.
     const batchRejects = this.rejected.slice(rejectedBefore).filter(r => r.stage === 'grounding');
-    if (newlyAccepted.length === 0 && candidates && candidates.length >= MIN_BATCH_FOR_MISMATCH) {
+    // Once any test has grounded against the crawl, the crawl demonstrably covers
+    // this ticket — a later batch that grounds nowhere is hallucination, not a
+    // crawl mismatch, and re-admitting it let invented UI through strict grounding.
+    const crawlProvenRelevant = this.accepted.some(t => t._grounding === 'verified');
+    if (newlyAccepted.length === 0 && !crawlProvenRelevant && candidates && candidates.length >= MIN_BATCH_FOR_MISMATCH) {
       const groundingRejects = batchRejects;
       if (groundingRejects.length === candidates.length) {
         console.warn(`[Gate] All ${candidates.length} candidates in this batch failed grounding — treating the crawl as not covering this ticket.`);
@@ -251,6 +263,25 @@ class AcceptanceGate {
       preservedDistinctions: this.preservedDistinctions,
       stats: { ...this.stats, preservedDistinctions: this.preservedDistinctions.length }
     };
+  }
+
+  /**
+   * Plan 2.5: rescue a BORDERLINE relevance rejection when the provider's
+   * embedding says the test is about the ticket. Needs `this.semantic =
+   * { reference, threshold }` and a `_semVec` on the test (set by the planner's
+   * beforeAdmit hook). Never rescues a test scoring under half the threshold.
+   * @returns {number|null} the semantic score when rescued, else null
+   */
+  semanticRescue(test, rel) {
+    const sem = this.semantic;
+    if (!sem || !sem.reference || !Array.isArray(test._semVec)) return null;
+    if (rel < this.relevanceThreshold * 0.5) return null;
+    let dot = 0, na = 0, nb = 0;
+    const a = test._semVec, b = sem.reference;
+    if (a.length !== b.length) return null;
+    for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+    const score = na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
+    return score >= (sem.threshold ?? 0.4) ? score : null;
   }
 
   reject(test, stage, reason) {
@@ -350,6 +381,15 @@ class AcceptanceGate {
     if (ticketData) {
       add([ticketData.summary, ticketData.title].filter(Boolean).join(' '), 1.0);
       add([ticketData.description, ticketData.acceptanceCriteria, ticketData.acceptance_criteria].filter(Boolean).join(' '), 0.7);
+      // What the linked code change touched is in scope by definition: a
+      // regression test for a flow the diff changed must not be rejected as
+      // off-topic because the ticket prose never named that flow. Only the
+      // obligations and introduced names count, not the raw file list.
+      const cc = ticketData.codeChange;
+      if (cc) {
+        add([...(Array.isArray(cc.obligations) ? cc.obligations.map(o => o && o.text) : []), cc.vocabText]
+          .filter(Boolean).join(' '), 0.6);
+      }
     }
     // App entity names from KG (forms/fields/buttons/routes/titles)
     // F10: app entity names are deliberately NOT mixed in here any more.

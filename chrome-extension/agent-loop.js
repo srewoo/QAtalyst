@@ -43,6 +43,9 @@ class PlannerAgent {
     this.distribution = cfg.distribution || { weights: {}, primary: 'generic' };
     this.onProgress = cfg.onProgress || (() => {});
     this.isCancelled = cfg.isCancelled || (() => false);
+    // Optional async step run on each batch before the gate sees it (plan 2.5:
+    // attach provider embeddings). A failure here never blocks admission.
+    this.beforeAdmit = typeof cfg.beforeAdmit === 'function' ? cfg.beforeAdmit : null;
     this.allocateCounts = cfg.allocateCounts ||
       (typeof self !== 'undefined' && self.DynamicDistribution && self.DynamicDistribution.allocateCounts) ||
       defaultAllocate;
@@ -76,7 +79,7 @@ class PlannerAgent {
     // "complete" stop is accepted. Bounded so it cannot loop forever.
     this.coverageJudge = typeof cfg.coverageJudge === 'function' ? cfg.coverageJudge : null;
     this.judgeRuns = 0;
-    this.maxJudgeRuns = cfg.maxJudgeRuns ?? 2;
+    this.maxJudgeRuns = cfg.maxJudgeRuns ?? 3;
     this.lastJudgement = null;
   }
 
@@ -108,11 +111,20 @@ class PlannerAgent {
           const observation = await this.act({
             tool: 'propose_tests',
             input: {
-              category: this.categoryForObligation(),
+              category: this.categoryForObligation(outstanding[0]),
               count: Math.min(this.budget.batchSize, this.remainingBudget()),
               focus: `Acceptance criterion: ${outstanding[0]}`
             }
           });
+          this.lastObservation = { tool: 'propose_tests', observation };
+          continue;
+        }
+        // Plan 3.3: a covered rule still needs its negative path before "complete".
+        const depth = this.nextDepthProposal();
+        if (depth) {
+          this.stopReason = null;
+          this.emit({ phase: 'step', step, tool: 'finish-rejected', thought: depth.thought });
+          const observation = await this.act(depth);
           this.lastObservation = { tool: 'propose_tests', observation };
           continue;
         }
@@ -221,12 +233,16 @@ class PlannerAgent {
         this._acAttempts.set(gap, (this._acAttempts.get(gap) || 0) + 1);
         return {
           tool: 'propose_tests',
-          input: { category: this.categoryForObligation(), count: Math.min(this.budget.batchSize, ac.total - ac.covered, room),
+          input: { category: this.categoryForObligation(gap), count: Math.min(this.budget.batchSize, ac.total - ac.covered, room),
                    focus: `Acceptance criterion: ${gap}` },
           thought: `cover AC (${ac.covered}/${ac.total})`
         };
       }
     }
+
+    // Plan 3.3: every covered rule gets one negative-path proposal (once).
+    const depth = this.nextDepthProposal();
+    if (depth) return depth;
 
     // Only once every known obligation is covered does the category distribution
     // get a say — and then only as a diagnostic nudge toward untested app areas,
@@ -261,6 +277,7 @@ class PlannerAgent {
       // proposal with two budget slots left retained all 12 and blew the cap.
       const room = this.remainingBudget();
       const batch = room > 0 ? observation.tests.slice(0, room) : [];
+      if (this.beforeAdmit && batch.length) await safeAsync(() => this.beforeAdmit(batch), null);
       const admitted = this.gate.admit(batch);
       result = {
         category: observation.category,
@@ -305,7 +322,11 @@ class PlannerAgent {
       if (this.isCancelled() || this.remainingBudget() <= 0) break;
       const obs = await safeAsync(() => this.tools.execute('propose_tests', { category: cat, count: this.budget.batchSize, focus: '' }), null);
       // Rescue is still bound by the ceiling.
-      if (obs && Array.isArray(obs.tests)) this.gate.admit(obs.tests.slice(0, this.remainingBudget()));
+      if (obs && Array.isArray(obs.tests)) {
+        const batch = obs.tests.slice(0, this.remainingBudget());
+        if (this.beforeAdmit && batch.length) await safeAsync(() => this.beforeAdmit(batch), null);
+        this.gate.admit(batch);
+      }
     }
   }
 
@@ -356,16 +377,63 @@ class PlannerAgent {
     this.stopReason = null;
     this.emit({ phase: 'step', step, tool: 'finish-rejected',
       thought: `coverage judge: ${open.length} criterion(s) not genuinely covered` });
-    const observation = await this.act({
-      tool: 'propose_tests',
-      input: {
-        category: this.categoryForObligation(),
-        count: Math.min(this.budget.batchSize, this.remainingBudget()),
-        focus: `Acceptance criterion: ${open[0]}`
-      }
-    });
-    this.lastObservation = { tool: 'propose_tests', observation };
+    // Plan 3.5: aim at EVERY criterion the judge reopened (up to 4 per veto),
+    // not only the first — otherwise a run with several reopened criteria spent
+    // its judge budget on one of them and stopped with the rest still open.
+    for (const criterion of open.slice(0, 4)) {
+      if (this.isCancelled() || this.remainingBudget() <= 0) break;
+      const observation = await this.act({
+        tool: 'propose_tests',
+        input: {
+          category: this.categoryForObligation(criterion),
+          count: Math.min(2, this.remainingBudget()),
+          focus: `Acceptance criterion: ${criterion}`
+        }
+      });
+      this.lastObservation = { tool: 'propose_tests', observation };
+    }
     return true;
+  }
+
+  /**
+   * Plan 3.3 (per-criterion floor): one covering test per criterion is usually
+   * the happy path. A criterion that states a RULE (must, only, cannot, required,
+   * a limit) also needs the path where the rule is violated. Each such criterion
+   * gets exactly one negative-path proposal, within budget; the gate still
+   * rejects it if an existing test already covers that path. Code-change and
+   * technique obligations are excluded — they are already specific paths.
+   * @returns {object|null} a propose_tests decision, or null when none is due
+   */
+  nextDepthProposal() {
+    if (this.settings.enableNegativeFloor === false || this.remainingBudget() <= 0) return null;
+    const ac = this.lastCoverage && this.lastCoverage.acCoverage;
+    if (!ac || !ac.applicable || ac.covered < ac.total) return null;
+    const cats = Object.keys(this.targets);
+    const negCat = cats.includes('Negative') ? 'Negative' : (cats.includes('Edge') ? 'Edge' : null);
+    if (!negCat) return null;
+    this._depthDone = this._depthDone || new Set();
+    const RULE = /\b(must|shall|only|cannot|can ?not|must not|required|mandatory|at (?:most|least)|maximum|minimum|limit|valid|not allowed|prevent|block|reject)\b/i;
+    const next = (ac.details || []).map(d => d.text).find(t => t && RULE.test(t) && !/^(regression|boundary|state|new endpoint):/i.test(t) && !this._depthDone.has(t));
+    if (!next) return this.nextLensProposal();
+    this._depthDone.add(next);
+    return { tool: 'propose_tests', thought: `negative path for a covered rule (${this._depthDone.size})`,
+      input: { category: negCat, count: Math.min(2, this.remainingBudget()), focus: `Negative path for acceptance criterion: ${next} — what happens when the rule is violated` } };
+  }
+
+  /**
+   * Plan 3.6: one dedicated proposal per lens the evidence switched on
+   * (test-lenses.js), after the obligations and their negative paths.
+   */
+  nextLensProposal() {
+    const lenses = Array.isArray(this.ticketData.lenses) ? this.ticketData.lenses : [];
+    this._lensDone = this._lensDone || new Set();
+    const lens = lenses.find(l => !this._lensDone.has(l.name));
+    if (!lens || this.remainingBudget() <= 0) return null;
+    this._lensDone.add(lens.name);
+    const cats = Object.keys(this.targets);
+    const category = cats.includes(lens.category) ? lens.category : this.categoryForObligation();
+    return { tool: 'propose_tests', thought: `${lens.name.replace('_', ' ')} lens (${lens.why})`,
+      input: { category, count: Math.min(3, this.remainingBudget()), focus: lens.guidance } };
   }
 
   /** Remaining room under the hard test ceiling. */
@@ -373,11 +441,17 @@ class PlannerAgent {
     return Math.max(0, this.budget.maxTests - this.gate.getAccepted().length);
   }
 
-  /** A category to file an obligation-driven proposal under (targets are diagnostics). */
-  categoryForObligation() {
+  /**
+   * A category to file an obligation-driven proposal under (targets are
+   * diagnostics). Obligations read from the linked code change name their own:
+   * "Regression: …" is a regression test, "Boundary: …" an edge test.
+   */
+  categoryForObligation(text = '') {
     const counts = this.categoryCounts();
     const cats = Object.keys(this.targets);
     if (!cats.length) return 'Functional';
+    const named = /^\s*regression:/i.test(text) ? 'Regression' : (/^\s*boundary:/i.test(text) ? 'Edge' : null);
+    if (named && cats.includes(named)) return named;
     // Prefer whichever enabled category is currently thinnest — spreads
     // obligation-driven work without letting a quota decide WHAT to write.
     return cats.reduce((a, b) => ((counts[a] || 0) <= (counts[b] || 0) ? a : b));
@@ -456,8 +530,9 @@ class PlannerAgent {
     const counts = this.categoryCounts();
     const dist = Object.entries(this.targets)
       .map(([c, t]) => `${c}: ${counts[c] || 0}/${t}`).join(', ');
-    const cov = this.lastCoverage
-      ? `coverage ${this.lastCoverage.coveragePercent}% | ${this.lastCoverage.summary || ''}`
+    const lc = this.lastCoverage;
+    const cov = lc
+      ? `coverage: ${typeof lc.coveragePercent === 'number' ? `${lc.coveragePercent}% of app features` : 'app features not measurable'} | ${lc.summary || ''}`
       : 'coverage: not yet measured';
     const lastObs = this.lastObservation
       ? `Last action: ${this.lastObservation.tool} → ${clip(JSON.stringify(this.lastObservation.observation), 500)}`
@@ -468,9 +543,32 @@ class PlannerAgent {
       `Primary ticket shape: ${this.distribution.primary}.`,
       `Category progress (have/target): ${dist}`,
       cov,
+      this.openObligationsText(),
+      this.recentRejectionsText(),
       lastObs,
-      'Decide the single most useful next tool call.'
-    ].join('\n');
+      'Decide the single most useful next tool call. Uncovered obligations come first: aim propose_tests at one of them via "focus".'
+    ].filter(Boolean).join('\n');
+  }
+
+  /**
+   * The obligations still uncovered. Without them the model saw only counts and
+   * could not aim a proposal, so the deterministic fallback did the steering.
+   */
+  openObligationsText() {
+    const ac = this.lastCoverage && this.lastCoverage.acCoverage;
+    if (!ac || !ac.applicable) return '';
+    const open = [...(ac.contradictions || []).map(c => `CONTRADICTED: ${c.text}`),
+      ...(ac.uncovered || []).map(u => u.text)].filter(Boolean);
+    if (!open.length) return `Obligations: all ${ac.total} covered.`;
+    return `Uncovered obligations (${open.length} of ${ac.total}):\n` + open.slice(0, 8).map(t => `- ${clip(t, 180)}`).join('\n');
+  }
+
+  /** Why recent proposals were rejected, so the next one can avoid the same mistake. */
+  recentRejectionsText() {
+    const rej = (this.gate.rejected || []).slice(-4);
+    if (!rej.length) return '';
+    return 'Recent rejections (fix these in the next proposal):\n' +
+      rej.map(r => `- ${r.stage}: ${clip(r.reason, 160)} ("${clip(r.test && r.test.title, 60)}")`).join('\n');
   }
 
   // ───────────────────────── support ─────────────────────────

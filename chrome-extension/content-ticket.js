@@ -18,7 +18,7 @@
     // opt-outs never reached the worker. Added once, here.
     const withProvider = Array.isArray(keys) && keys.includes('llmProvider')
       ? [...new Set([...keys, 'ollamaBaseUrl', 'openaiBaseUrl', 'strictGrounding', 'enableCoverageJudge',
-          'enableAssertionCritic', 'assertionCriticStrict'])]
+          'enableAssertionCritic', 'assertionCriticStrict', 'rewriteInventedSpecifics', 'enableSuiteReviewer', 'enableRequirementExtraction', 'enableProviderEmbeddings', 'embeddingModel', 'semanticRelevanceThreshold', 'enableDedupJudge', 'enableStoryAsks', 'enableNegativeFloor', 'enableTestLenses'])]
       : keys;
     const settings = await chrome.storage.sync.get(withProvider);
 
