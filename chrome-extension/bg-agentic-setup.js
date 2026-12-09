@@ -129,7 +129,9 @@ function noTestsReason(result, settings) {
   const rejectedCount = (result.rejected || []).length;
   let reason;
   if (aiErr) {
-    reason = `Test generation failed: the AI provider returned an error (${aiErr}). Check that your selected model ("${settings.llmModel}") is valid for your ${settings.llmProvider} API key.`;
+    reason = settings.llmProvider === 'ollama'
+      ? `Test generation failed: Ollama returned an error (${aiErr})`
+      : `Test generation failed: the AI provider returned an error (${aiErr}). Check that your selected model ("${settings.llmModel}") is valid for your ${settings.llmProvider} API key.`;
   } else if (rejectedCount > 0 && rb.grounding === rejectedCount) {
     // Telling someone to "crawl the app first" when they already have a
     // 70-page crawl is worse than useless. All-grounding rejection means the

@@ -68,3 +68,30 @@ describe('llm-client provider routing + parsing', () => {
     expect(JSON.parse(seen.opts.body).model).toBe('gpt-4.1');
   });
 });
+
+describe('OpenAI-protocol HTTP errors', () => {
+  const FAIL = (status, body = {}) => () => Promise.resolve({
+    ok: false, status, json: async () => body, headers: { get: () => null },
+  });
+
+  test('Ollama 403 explains the OLLAMA_ORIGINS fix, not an API key', async () => {
+    global.fetch = FAIL(403);
+    await expect(callOpenAI('sys', [{ type: 'text', text: 'hi' }],
+      { llmProvider: 'ollama', llmModel: 'qwen2.5-coder:latest' }))
+      .rejects.toThrow(/OLLAMA_ORIGINS/);
+  });
+
+  test('Ollama non-403 error is labelled Ollama, not OpenAI', async () => {
+    global.fetch = FAIL(500);
+    await expect(callOpenAI('sys', [{ type: 'text', text: 'hi' }],
+      { llmProvider: 'ollama', llmModel: 'm' }))
+      .rejects.toThrow('Ollama API error: 500');
+  });
+
+  test('OpenAI keeps the upstream message', async () => {
+    global.fetch = FAIL(403, { error: { message: 'model not allowed' } });
+    await expect(callOpenAI('sys', [{ type: 'text', text: 'hi' }],
+      { llmProvider: 'openai', llmModel: 'gpt-4.1', apiKey: 'sk-x' }))
+      .rejects.toThrow('model not allowed');
+  });
+});

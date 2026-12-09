@@ -72,6 +72,29 @@ function openAiCompatibleEndpoint(settings) {
   };
 }
 
+/**
+ * Error for a non-2xx response on the OpenAI-protocol path. Ollama answers a
+ * request from a chrome-extension:// origin it does not allow with a bare 403,
+ * which reads like a bad API key; say what actually fixes it instead.
+ */
+function openAiCompatibleHttpError(settings, status, errorData) {
+  const upstream = errorData && errorData.error && errorData.error.message;
+  let message;
+  if (settings.llmProvider === 'ollama' && status === 403) {
+    const base = (settings.ollamaBaseUrl || 'http://localhost:11434').replace(/\/+$/, '');
+    message = `Ollama at ${base} refused this extension (HTTP 403: origin not allowed). ` +
+      'Allow it and restart Ollama: on macOS run `launchctl setenv OLLAMA_ORIGINS "chrome-extension://*"` ' +
+      'then quit and reopen the Ollama app; or start it with `OLLAMA_ORIGINS="chrome-extension://*" ollama serve`.';
+  } else if (settings.llmProvider === 'ollama') {
+    message = upstream || `Ollama API error: ${status}`;
+  } else {
+    message = upstream || `OpenAI API error: ${status}`;
+  }
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
 function requestController(settings) {
   const controller = new AbortController();
   const external = settings && settings._abortSignal;
@@ -327,8 +350,7 @@ async function callOpenAI(systemMessage, userContent, settings, retries = MAX_RE
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      const error = new Error(errorData.error?.message || `OpenAI API error: ${response.status}`);
-      error.status = response.status;
+      const error = openAiCompatibleHttpError(settings, response.status, errorData);
       error.response = response;
       throw error;
     }
@@ -881,7 +903,7 @@ async function callOpenAIStream(systemMessage, userContent, settings, onChunk, r
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error?.message || `OpenAI API error: ${response.status}`);
+      throw openAiCompatibleHttpError(settings, response.status, errorData);
     }
 
     reader = response.body.getReader();
